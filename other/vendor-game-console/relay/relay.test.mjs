@@ -74,7 +74,7 @@ test('两台电脑固定绑定、断线重连、手动换绑、旧回执归属�
   assert.equal(a.list().active,normal);assert.equal(b.list().active,second);
   assert.equal(c.list().active,'');assert.equal(c.tes.ready,false);
   const waiting=c.vendorConnection.read();
-  assert.equal(waiting.label,'固定中继在线 · 等待商户');
+  assert.equal(waiting.label,'GTT 在线 · 等待商户');
   assert.equal(waiting.callback.kind,'fixed-relay');
   assert.equal(waiting.queueBlocked,true);
   assert.equal(waiting.signing.state,'unchecked');

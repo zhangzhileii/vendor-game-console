@@ -11,7 +11,7 @@ import { launchIssue } from './tes.mjs';
 import { createMerchantProfiles } from './merchant-profiles.mjs';
 import { createWorklist } from './worklist.mjs';
 import { createGameLogos } from './game-logos.mjs';
-import { createCallbackLink, createVendorConnection } from './vendor-connection.mjs';
+import { createVendorConnection } from './vendor-connection.mjs';
 import { captureCommand, captureReceipt, createCaptureWorker } from './capture-worker.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -64,7 +64,10 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
   const gamesById = new Map(games.map(game => [game.id, game]));
   let historyScan;
   const windows = new Map();
-  const vendor = vendorConnection || createVendorConnection({link:createCallbackLink(root)});
+  const vendor = vendorConnection || createVendorConnection({link:{
+    inspect:()=>({state:'down',kind:'fixed-relay',base:''}),
+    connect:async()=>{throw Error('GTT 中继尚未接入');}
+  }});
   const worker = captureWorker || createCaptureWorker({...recorderOptions,getOrigin:()=> 'http://127.0.0.1:'+server.address().port});
   let lastGames, preparing = false, prepared = false, unlockTimer;
   const awaitingLaunch = new Map();

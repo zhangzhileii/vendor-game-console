@@ -32,7 +32,7 @@ Windows 上双击 `打开游戏工作台.bat`，会打开本项目的录制浏�
 
 从普通浏览器访问 [18118 工作台](http://127.0.0.1:18118) 时，点击“打开窗口”会将队首游戏交给录制浏览器。录制工作台已打开时，新游戏会加入其中，当前浏览器继续保有焦点。双击 `打开游戏工作台.bat` 可主动切回录制工作台。开发时使用 `Start-Console.ps1 -Restart -Open` 原端口重启。启动记录包含归属、目录、命令、PID、创建时间和监听端口。
 
-首次配置可将 `fp-test.env.example` 复制为 `instance/fp-test.env` 并填入专用商户凭据。也可由 `FP_TEST_ENV` 指定另一个测试配置文件。文件与本地账本都应留在用户自己的电脑。当前目录中的 `instance/` 已由 Git 忽略。
+首次启动会创建独立设备身份并连接 GTT。设备未登记时，工作台显示摘要，管理员登记后自动重连并分配普通编号。参见 [固定中继](relay/README.md)。
 
 ## 从抓取到转换交付
 
@@ -89,26 +89,9 @@ Windows 上双击 `打开游戏工作台.bat`，会打开本项目的录制浏�
 
 目标工程的 `gateway/instance/data/fp-published/` 保存已发布源码、版本和计算服务启动记录，`frontend-releases/` 保存供 GTT 校验的前端。后续版本独立安装，已存在的游戏编号和原始抓取记录保留。
 
-## 厂商到本机的回调
+## GTT 固定中继
 
-每次编辑 TES 商户时，PreBetDecision 地址必须留空，最高派彩倍数必须严格大于 1000。保存后重新打开商户详情核对这两项。将隧道脚本输出的 HTTPS 域名与下表前三个路径拼接，分别填入对应字段。
-
-| TES 后台字段 | 本机路径 |
-| --- | --- |
-| VerifySession 地址 | `/api/v1/callbacks/fp/verifySession` |
-| Cash 地址 | `/api/v1/callbacks/fp/cashGet` |
-| TransferInOut 地址 | `/api/v1/callbacks/fp/cashTransferInOut` |
-| PreBetDecision 地址 | 留空 |
-
-已配置的厂商回调继续使用本机隧道。需要启动隧道时执行 `Start-CallbackTunnel.ps1` 并指定与工作台相同的 `-ChatId`。隧道只转发至 `127.0.0.1:18119`。Quick Tunnel 进程重建会分配新域名，届时在该独立测试商户更新三条地址。结束联调时，可先在厂商端停用专用回调，再运行 `Start-CallbackTunnel.ps1 -Stop` 关闭当前隧道。工作台进程和其他商户各自独立。[Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
-
-游戏启动由工作台服务请求 `POST https://api.mmga1.com/api/gameUrl`。商户 API 白名单校验的是这条出站路径。厂商返回 `9000 / api whitelist error` 时，应核对工作台实际公网出口和该专用商户的白名单。入站回调的公网连通性需要单独验证。[TES 接口文档](https://backend.mmga1.com/api-docs)
-
-工作台右上角的 **连接厂商** 会复用能正常工作的回调隧道。登记的连接器已经退出时，按钮会启动新的临时隧道，并在详情列出三项回调地址。已有固定域名的环境可在 `instance/fp-test.env` 设置 `FP_CALLBACK_PUBLIC_URL`，按钮会检查该域名下的本地回调服务。PreBetDecision 端点仅参与服务连通性检查，商户后台的地址必须留空。临时域名发生变化后，需在 TES 测试商户同步地址。
-
-每次手动连接使用选中游戏发出一次正常签发请求，随后关闭本地测试会话，抓取队列和 Spin 进度保留。右上角显示「厂商已连接」需要同一会话既获准签发，又收到通过商户认证的回调。厂商延迟至玩家进入游戏才回调时，先显示「厂商已签发 · 待厂商回调」，实际游戏的签发和回调也会更新这个状态。五分钟没有新证据后显示待复验。页面刷新只读取连接状态。
-
-遇到白名单拒绝时，详情会显示拒绝时间和可取得的 TES 域名边缘出口 IP。以 TES 针对该次请求记录的来源和白名单配置为准。如果系统使用会轮换的临时 IPv6，可在专用测试商户中登记网卡的非临时地址，并在 `instance/fp-test.env` 设置 `FP_TES_LOCAL_ADDRESS` 为该地址。重启工作台后，签发和出口检查均绑定这个地址。若运营商更换了 IPv6 前缀，需同步更新本机配置和商户白名单。回调域名由隧道单独管理。[Cloudflare 临时隧道说明](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+游戏签发、商户分配与钱包回调经 GTT。商户凭据由服务器管理，每台电脑保存自己的设备文件和钱包。打开厂商连接详情核对登记状态、签发和回调。
 
 ## 多开与重连
 

@@ -4,7 +4,13 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setImmediate} from 'node:timers/promises';
 import test from 'node:test';
-import {createCallbackLink,createVendorConnection} from './vendor-connection.mjs';
+import {createVendorConnection} from './vendor-connection.mjs';
+
+async function finished(connection) {
+  for (let i=0;i<100 && connection.busy();i++) await setImmediate();
+  assert.equal(connection.busy(),false);
+  return connection.read();
+}
 
 const localLink={state:'unchecked',base:'https://callbacks.example.org',kind:'fixed'};
 const game={externalId:'108'};
@@ -19,44 +25,6 @@ test('历史拒绝不锁队列，本次白名单拒绝后网络超时不能解�
   c.signed(null,'third');
   assert.equal(c.read().queueBlocked,false);
 });
-
-test('临时隧道恢复后重新检查三项回调，保留签发拒绝，不能误报已连接',async t=>{
-  const root=mkdtempSync(path.join(tmpdir(),'fp-recheck-'));
-  t.after(()=>rmSync(root,{recursive:true,force:true}));
-  mkdirSync(path.join(root,'instance'));
-  const file=path.join(root,'instance','callback-tunnel.json');
-  const save=url=>writeFileSync(file,JSON.stringify({status:'unreachable',pid:process.pid,
-    origin:'http://127.0.0.1:18119',workingDirectory:root,url}));
-  save('https://old-test.trycloudflare.com');
-  let at=1800000000000,ok=false;
-  const calls=[];
-  const link=createCallbackLink(root,'',{now:()=>at,probe:async(base,names)=>{
-    calls.push({base,names});return ok;
-  }});
-  const c=createVendorConnection({link,now:()=>at});
-  c.signed(Object.assign(Error(),{code:'TES_REJECTED',vendorCode:9000,category:'api_whitelist'}),'window');
-  c.read();c.read();await setImmediate();
-  assert.equal(c.read().callback.state,'failed');
-  assert.equal(calls.length,1);
-  assert.deepEqual(calls[0].names,['verifySession','cashGet','cashTransferInOut']);
-  ok=true;at+=30001;
-  c.read();await setImmediate();
-  assert.equal(c.read().callback.state,'ready');
-  assert.equal(c.read().callback.verifiedAt,null);
-  assert.equal(c.read().state,'rejected');
-  assert.equal(c.read().signing.code,9000);
-  assert.equal((await link.connect()).state,'ready');
-  save('https://next-test.trycloudflare.com');
-  assert.equal(c.read().callback.state,'unchecked');
-  await setImmediate();
-  assert.equal(calls.length,3);
-  assert.equal(c.read().callback.base,'https://next-test.trycloudflare.com');
-});
-async function finished(connection) {
-  for (let i=0;i<100 && connection.busy();i++) await setImmediate();
-  assert.equal(connection.busy(),false);
-  return connection.read();
-}
 
 test('公网回调可达、其他窗回调或旧成功都不能单独显示厂商已连接',async()=>{
   let now=1_800_000_000_000;
@@ -98,20 +66,6 @@ test('连接中合并跨标签点击，回调断线也独立核实签发，关�
   assert.equal(done.address,'2001:db8::1');assert.deepEqual(done.callbackUrls,[]);
   assert.equal(c.start('b',tes,game,'127.0.0.1').busy,false);
   assert.deepEqual([starts,probes,closes],[1,1,1]);
-});
-
-test('过期隧道记录按实际进程显示断开，固定域名与不同工作台的进程独立',async t=>{
-  const root=mkdtempSync(path.join(tmpdir(),'fp-vendor-link-'));
-  t.after(()=>rmSync(root,{recursive:true,force:true}));
-  mkdirSync(path.join(root,'instance'));
-  writeFileSync(path.join(root,'instance','callback-tunnel.json'),JSON.stringify({status:'ready',pid:2147483647,
-    origin:'http://127.0.0.1:18119',workingDirectory:root,url:'https://last-test.trycloudflare.com'}));
-  const link=createCallbackLink(root);
-  assert.equal(link.inspect().state,'down');
-  await assert.rejects(link.connect(),/启动记录/);
-  assert.deepEqual(createCallbackLink(root,'https://merchant.example.org').inspect(),
-    {state:'unchecked',kind:'fixed',base:'https://merchant.example.org'});
-  await assert.rejects(createCallbackLink(root,'http://127.0.0.1').connect(),/格式无效/);
 });
 
 test('同一工作台单独修复隧道后显示新地址，保留真实签发拒绝和原队列',async()=>{

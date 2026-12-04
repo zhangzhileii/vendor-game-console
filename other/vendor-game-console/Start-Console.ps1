@@ -11,9 +11,17 @@ $dir = (Resolve-Path -LiteralPath $PSScriptRoot).Path
 $state = Join-Path $dir 'instance'
 [IO.Directory]::CreateDirectory($state) | Out-Null
 $recordFile = Join-Path $state 'console-run.json'
-$ports = @(18118,18119)
-$origin = 'http://127.0.0.1:18118'
+$portJson = & node.exe --input-type=module -e "import {existsSync,readFileSync} from 'node:fs';import {parseEnv} from 'node:util';const f=process.env.FP_TEST_ENV||process.argv[1];const e=existsSync(f)?parseEnv(readFileSync(f,'utf8')):{};console.log(JSON.stringify([Number(e.FP_CONSOLE_PORT||18118),Number(e.FP_CALLBACK_PORT||18119)]));" (Join-Path $state 'fp-test.env')
+if ($LASTEXITCODE) { throw '读取端口配置失败。' }
+$ports = @($portJson | ConvertFrom-Json)
+if ($ports.Count -ne 2 -or $ports[0] -eq $ports[1] -or @($ports | Where-Object { $_ -notin 1..65535 }).Count) { throw '工作台和回调需要两个不同的有效端口。' }
+$origin = "http://127.0.0.1:$($ports[0])"
 function Initialize-Recorder {
+    $tooling = Join-Path (Split-Path $dir) 'tooling'
+    if (!(Test-Path (Join-Path $tooling 'node_modules/typescript/lib/typescript.js'))) {
+        & npm.cmd ci --prefix $tooling --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE) { throw '安装工作台 TypeScript 依赖失败。' }
+    }
     $python = Join-Path $dir '.venv/Scripts/python.exe'
     if (-not (Test-Path -LiteralPath $python)) {
         & python -m venv (Join-Path $dir '.venv')
@@ -79,7 +87,7 @@ if ($listeners.Count) {
     }
     if (-not $Restart) {
         if ($Open) { Open-Workspace }
-        Write-Output '工作台已启动：http://127.0.0.1:18118'; return
+        Write-Output "工作台已启动：$origin"; return
     }
     Initialize-Recorder
     $null = Invoke-RestMethod "$origin/api/catalog" -SessionVariable session -TimeoutSec 8
@@ -118,7 +126,7 @@ for ($i=0; $i -lt 30; $i++) {
     if ($proc.HasExited) { throw '服务启动失败，请查看 instance/console.err.log。' }
     if (@(Get-Listeners | Where-Object OwningProcess -eq $proc.Id).Count -eq 2) {
         if ($Open) { Open-Workspace }
-        Write-Output ('工作台 http://127.0.0.1:18118，独立回调 127.0.0.1:18119，PID ' + $proc.Id)
+        Write-Output ("工作台 $origin，独立回调 127.0.0.1:$($ports[1])，PID " + $proc.Id)
         return
     }
     Start-Sleep -Milliseconds 200

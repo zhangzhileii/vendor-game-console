@@ -5,8 +5,7 @@
     var details=document.getElementById('vendor-details'), urls=document.getElementById('vendor-urls');
     var timer, revision=0, sending=false;
     var picker=document.getElementById('merchant-picker'), mode=document.getElementById('merchant-mode');
-    var setup=document.getElementById('demo-setup'), feedback=document.getElementById('merchant-feedback');
-    var operator=document.getElementById('demo-operator'), secret=document.getElementById('demo-secret');
+    var feedback=document.getElementById('merchant-feedback');
     var merchantState=null, switching=false;
     var byId=function(id){return document.getElementById(id);};
     var manage=byId('manage-merchants'), panel=byId('merchants'), choices=byId('merchant-choices');
@@ -76,19 +75,7 @@
       if (relay && location.hash==='#merchants' && !manage.dataset.opened) {
         manage.dataset.opened='1'; toggle(true);
       }
-      if (!relay) {
-        if (data.pendingSlots && !mode.dataset.options) {
-          mode.options[0].text='普通模式 · 本机直连';
-          mode.options[1].text='演示模式 · 本机直连';
-          data.pendingSlots.forEach(function (s) {
-            var item=new Option((s.mode==='demo'?'演示':'普通')+' · '+s.id+' · 中继待启用',s.id);
-            item.disabled=true; mode.add(item);
-          });
-          mode.dataset.options='pending';
-          mode.title='编号商户尚未启用，目前仍使用原商户。';
-        }
-        return;
-      }
+      if (!relay) return;
       var labels={mine:'本机固定',occupied:'其他电脑已绑定',free:'可选',unconfigured:'未配置',unknown:'待连接'};
       var signature=JSON.stringify(relay.slots)+'/'+relay.slot;
       if (mode.dataset.options!==signature) {
@@ -105,39 +92,24 @@
       mode.title='本机固定使用所选商户，离线仍保留。保存所有窗口后可手动切换。';
       mode.value=data.active;
     }
-    function closeSetup() {
-      setup.hidden=true; operator.value=''; secret.value='';
-      if (merchantState) mode.value=merchantState.active;
-    }
     function switchMerchant(input) {
       if (switching) return;
-      switching=true; revision++; draw(); mode.disabled=true; document.getElementById('save-demo').disabled=true;
+      switching=true; revision++; draw(); mode.disabled=true;
       request('/api/merchant-profile','POST',input).then(function (data) {
-        pick=null; merchantState=data; stale=false; showMerchants(data); closeSetup(); feedback.hidden=false;
+        pick=null; merchantState=data; stale=false; showMerchants(data); feedback.hidden=false;
         feedback.textContent=data.relay?'本机已固定使用 '+data.active+'，断线后自动重连。':'新开窗口将使用'+(data.active==='demo'?'演示':'普通')+'商户。';
         if (data.relay) notice(feedback.textContent);
       },function (error) {
         pick=null; notice(error.message);
         feedback.hidden=false; feedback.textContent=error.message;
-        if (setup.hidden && merchantState) mode.value=merchantState.active;
+        if (merchantState) mode.value=merchantState.active;
       }).then(function () {
-        switching=false; draw(); mode.disabled=!!(merchantState && merchantState.relay && (!merchantState.relay.online || stale)); document.getElementById('save-demo').disabled=false; refresh();
+        switching=false; draw(); mode.disabled=!!(merchantState && merchantState.relay && (!merchantState.relay.online || stale)); refresh();
       });
     }
     mode.addEventListener('change',function () {
-      if (mode.value==='demo' && merchantState && !merchantState.demoReady) {
-        setup.hidden=false; operator.focus(); return;
-      }
-      closeSetupAfterSelection(mode.value);
+      if (mode.value && merchantState) switchMerchant({active:mode.value,rev:merchantState.relay.rev});
     });
-    function closeSetupAfterSelection(selected) {
-      closeSetup();
-      if (selected) switchMerchant({active:selected,rev:merchantState && merchantState.relay ? merchantState.relay.rev : undefined});
-    }
-    document.getElementById('save-demo').addEventListener('click',function () {
-      switchMerchant({active:'demo',operator:operator.value,secret:secret.value});
-    });
-    document.getElementById('cancel-demo').addEventListener('click',closeSetup);
     function time(at) { return at ? '（'+new Date(at).toLocaleTimeString()+'）' : ''; }
     function paint(data) {
       stale=false;
@@ -145,8 +117,7 @@
       if (data.merchants && !switching) {
         merchantState=data.merchants; picker.hidden=false;
         showMerchants(merchantState);
-        if (merchantState.demoReady && !setup.hidden) closeSetup();
-        if (setup.hidden) mode.value=merchantState.active;
+        mode.value=merchantState.active;
       }
       var sign=data.signing, cb=data.callback;
       var fixed=data.merchants && data.merchants.relay;

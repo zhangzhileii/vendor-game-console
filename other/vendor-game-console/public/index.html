@@ -20,7 +20,7 @@
       <div class="brand"><span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i></span>游戏工作台</div>
       <div class="vendor-tools">
         <label id="merchant-picker" hidden>TES 商户
-          <select id="merchant-mode"><option value="normal">普通模式</option><option value="demo">演示模式</option></select>
+          <select id="merchant-mode"><option value="">正在连接 GTT</option></select>
         </label>
         <button id="manage-merchants" type="button" aria-controls="merchants" aria-expanded="false" hidden>商户管理</button>
         <button id="connect-vendor" type="button" aria-controls="vendor-details" disabled>连接厂商</button>
@@ -53,12 +53,7 @@
       <p>在已获授权的测试账号中打开游戏菜单的 History。选择有旧记录的日期，依次查看今天、近七天、自定义、空日期和末页。打开已有单局，展开交易、连消和免费子局，等图形加载完成再保存。无需下注。没有旧记录时请标明缺项。</p>
       <a href="/conversion.html#history-review">查看已保存的 History 样本和待补资源</a>
     </details>
-    <section id="demo-setup" class="launch-panel" aria-label="接入演示商户" hidden>
-      <label>OperatorToken <input id="demo-operator" type="password" autocomplete="off"></label>
-      <label>SecretKey <input id="demo-secret" type="password" autocomplete="off"></label>
-      <button type="button" id="save-demo">接入并切换到演示模式</button>
-      <button type="button" id="cancel-demo">取消</button>
-    </section>
+    
     <p id="merchant-feedback" role="status" hidden></p>
     <details id="vendor-details" hidden>
       <summary>厂商连接详情</summary>
