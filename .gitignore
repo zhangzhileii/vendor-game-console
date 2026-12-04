@@ -1,0 +1,17 @@
+# 工作台依赖按锁文件安装，本地配置、游戏资源和运行记录不提交。
+node_modules/
+.env
+.env.*
+*.env
+!*.env.example
+*.log
+*.har
+*.pyc
+__pycache__/
+.venv/
+instance/
+captures/
+diagnostics/
+/games/
+/update/
+/other/runtime/

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>游戏转换台 · 游戏工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/game-cover.css">
+  <link rel="stylesheet" href="/conversion.css">
+  <script src="/game-cover.js" defer></script>
+  <script src="/publication.js" defer></script>
+  <script src="/acceptance.js" defer></script>
+  <script src="/conversion.js" defer></script>
+</head>
+<body class="conversion">
+  <header class="topbar">
+    <div class="bar-content">
+      <div class="brand"><span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i></span>游戏工作台</div>
+      <a class="back-link" href="/">返回抓取工作台</a>
+    </div>
+  </header>
+  <main>
+    <div class="page-title"><h1>游戏转换台</h1><button id="refresh" class="secondary" type="button">刷新记录</button></div>
+    <p id="message" role="status" aria-live="polite"></p>
+    <details class="launch-panel" id="archive-review">
+      <summary>已有归档自动复验 <span id="archive-totals"></span></summary>
+      <p>按原票分别复算。表格索引覆盖各次归档，具体玩法只采信同版证据。历史样本和缓存不计入新增留出。这里不会开窗、合入成品或发布。</p>
+      <label>筛选游戏、机制或缺口 <input type="search" id="archive-filter"></label>
+      <button type="button" class="secondary" id="archive-refresh">更新复验记录</button>
+      <p id="archive-info" role="status"></p>
+      <div id="archive-results"></div>
+    </details>
+    <details class="launch-panel" id="history-review">
+      <summary>History 验收与补抓清单</summary>
+      <p>读取当前 FP 归档和已登记的转换成品。仅核查文件，不启动游戏或下注。抓到接口不代表图形回放已通过。</p>
+      <button type="button" id="history-scan" class="secondary">核查现有记录</button>
+      <input id="history-filter" type="search" placeholder="按游戏名、编号或代码筛选" aria-label="筛选历史核查结果">
+      <p id="history-status" role="status"></p>
+      <div id="history-results"></div>
+    </details>
+    <div class="panels">
+      <section class="launch-panel" aria-labelledby="games-heading">
+        <div class="card-heading"><div><h2 id="games-heading">已成功抓取的游戏</h2><p id="game-count" class="sub">正在读取记录…</p></div></div>
+        <div class="filters">
+          <label>厂牌<select id="brand-filter"><option value="">全部厂牌</option></select></label>
+          <label>搜索游戏<input id="search" type="search" placeholder="游戏 ID、英文名或中文名" maxlength="120" autocomplete="off"></label>
+        </div>
+        <div class="table-scroll"><table>
+          <thead><tr><th scope="col" class="selection"><input id="select-page" type="checkbox" aria-label="全选本页可转换游戏" title="全选本页可转换游戏" disabled></th><th scope="col">游戏 ID</th><th scope="col">英文名称 / 中文名称</th><th scope="col">抓取记录</th><th scope="col">转换状态</th></tr></thead>
+          <tbody id="games"></tbody>
+        </table></div>
+        <p id="games-empty" class="empty-state">正在读取抓取记录…</p>
+        <div class="pagination" id="game-pages" hidden><button id="game-prev" type="button" class="queue-count">上一页</button><span id="game-page"></span><button id="game-next" type="button" class="queue-count">下一页</button></div>
+        <div class="selection-bar"><span id="selected-count">已选 0 款</span><button id="enqueue-conversion" class="secondary" type="button" disabled>加入转换队列</button></div>
+      </section>
+      <section class="launch-panel" aria-labelledby="queue-heading">
+        <div class="card-heading"><div><h2 id="queue-heading">转换队列</h2><p id="queue-count" class="sub">正在读取任务…</p></div><button id="start-conversion" type="button" class="primary" disabled>开始转换</button></div>
+        <div class="queue-filters">
+          <label class="job-filter">查看任务<select id="job-filter"><option value="">全部任务</option><option value="queued">待转换</option><option value="running">转换中</option><option value="awaiting_decision">等你处理</option><option value="needs_capture">需要补抓</option><option value="needs_adapter">转换器待适配</option><option value="base_lines">仅普通局</option><option value="success">已转换</option><option value="ended">已结束转换</option><option value="failed">全部未通过</option><option value="preflight">预检未通过</option><option value="conversion">正式转换未通过</option><option value="rejected">已驳回返工</option></select></label>
+          <label class="job-filter">发布到<select id="publish-environment" disabled><option value="">正在读取 GTT 环境…</option></select></label>
+        </div>
+        <button id="locate-decision" class="secondary" type="button" hidden>查看待处理任务</button>
+        <p id="publication-status" class="job-meta" role="status"></p>
+        <details id="publication-help" hidden><summary>本地环境配置说明</summary><p>在工作台目录的 <code>instance/gtt-publish.json</code> 配置目标环境。配置步骤见 <code>README.md</code> 的“一键发布到本机 GTT”。完成后刷新记录。</p></details>
+        <ol id="jobs" aria-label="转换任务"></ol>
+        <p id="jobs-empty" class="empty-state">正在读取转换队列…</p>
+        <div class="pagination" id="job-pages" hidden><button id="job-prev" type="button" class="queue-count">上一页</button><span id="job-page"></span><button id="job-next" type="button" class="queue-count">下一页</button></div>
+        <p class="output-note">成品目录 <code>vendor-game-console/completed/</code></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

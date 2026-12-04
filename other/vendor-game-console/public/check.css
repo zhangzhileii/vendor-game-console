@@ -1,0 +1,7 @@
+html,body { height: 100%; margin: 0; }
+body { display: flex; align-items: center; justify-content: center; color: #dcf5e8; background: #122a28; font: 15px/1.55 "Microsoft YaHei",sans-serif; }
+main { margin: 16px; text-align: center; }
+h1 { margin: 0 0 8px; font-size: 25px; }
+p { margin: 0; color: #b4cfc5; }
+code { display: block; margin: 12px 0; overflow-wrap: anywhere; }
+button { padding: 7px 15px; font: inherit; background: #d3ebdb; color: #183932; border: 1px solid #9bbdae; border-radius: 5px; cursor: pointer; }

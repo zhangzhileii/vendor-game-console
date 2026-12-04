@@ -1,0 +1,10 @@
+import {randomBytes,createHash} from 'node:crypto';
+import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
+const dir=new URL('../instance/',import.meta.url);
+mkdirSync(dir,{recursive:true,mode:0o700});
+const active=new URL('gtt-relay.private.json',dir);
+const file=existsSync(active)?active:new URL('gtt-relay.pending.private.json',dir);
+if (!existsSync(file)) writeFileSync(file,JSON.stringify({origin:'https://capture.gttgames.com',key:randomBytes(32).toString('hex')}),{flag:'wx',mode:0o600});
+const {key}=JSON.parse(readFileSync(file,'utf8'));
+if (!/^[a-f0-9]{64}$/.test(key)) throw Error('设备登记文件异常');
+console.log(createHash('sha256').update(key).digest('hex'));

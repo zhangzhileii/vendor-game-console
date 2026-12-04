@@ -1,0 +1,77 @@
+[
+  {
+    "anchors": {
+      "shared/4528468aab/1f2f9a3fb1.45a98.js": "240dd85922c95173d55faf67f9918b0a68f2350ddf08dc29b624a2555eef76a3",
+      "shared/4528468aab/index.js": "0e849270fd301bb14586c4c06e326ffcecc8ef8e84984c48c20b7465d971b9e5"
+    },
+    "assets": [
+      {
+        "path": "shared/4528468aab/bd94233190.9c045.png",
+        "file": "games/mahjong-ways2/frontend/shared/4528468aab/bd94233190.9c045.png",
+        "sha256": "96cc9ddc277a323b39a9ca1bc9e259a1bda26f0bd55bfe3e6e89cf67692b5950"
+      }
+    ]
+  },
+  {
+    "anchors": {
+      "shared/4528468aab/1f2f9a3fb1.13160.js": "febf48144a1770a202eba5e90c608eeb8c74a11d7ce4995bdf8dbfc84ebfc6f2",
+      "shared/4528468aab/index.js": "40866ebbffa0b6ad92956d165433cd1edb8eb056083a7bf102ea33426da27c96"
+    },
+    "assets": [
+      {
+        "path": "shared/4528468aab/bd94233190.9c045.png",
+        "file": "games/mahjong-ways2/frontend/shared/4528468aab/bd94233190.9c045.png",
+        "sha256": "96cc9ddc277a323b39a9ca1bc9e259a1bda26f0bd55bfe3e6e89cf67692b5950"
+      }
+    ]
+  },
+  {
+    "anchors": {
+      "shared/4528468aab/1f2f9a3fb1.0eae9.js": "4790a1c0bf15a51855e68a3f9db53bbc4780fb78eaa2309eb8fc214ff2967d59",
+      "shared/4528468aab/index.js": "7d27a90ca1846d950541d6617e22daaaabc108033ae1903f9cb44306c6c9dad4"
+    },
+    "assets": [
+      {
+        "path": "shared/4528468aab/bd94233190.9c045.png",
+        "file": "games/mahjong-ways2/frontend/shared/4528468aab/bd94233190.9c045.png",
+        "sha256": "96cc9ddc277a323b39a9ca1bc9e259a1bda26f0bd55bfe3e6e89cf67692b5950"
+      }
+    ]
+  },
+  {
+    "anchors": {
+      "shared/2fd142260e/509fdc8981.3c543.js": "92c6e9d2e01a633483566196dce24b09d0795bf6309b0c99cdf5d6a6ade2a13d",
+      "shared/2fd142260e/index.js": "0663ee9b3f035476ec7c210e3ce24f6121eb416f5bf604599e9245061d7db60b"
+    },
+    "assets": [
+      {
+        "path": "shared/2fd142260e/bda72ae599.8349b.png",
+        "file": "games/buffalo-win/frontend/shared/2fd142260e/bda72ae599.8349b.png",
+        "sha256": "eeb5b2a5f27b25c25d607dc8b6c4cdcf3f7c7d4dc18cf8e1472dad73708eb9e9"
+      },
+      {
+        "path": "shared/2fd142260e/ebe665d1bb.5d084.png",
+        "file": "games/buffalo-win/frontend/shared/2fd142260e/ebe665d1bb.5d084.png",
+        "sha256": "ca77d8c2d5c8e96411a01f106bac63f6696bd8406c9f789301d86cefacbbe504"
+      }
+    ]
+  },
+  {
+    "anchors": {
+      "shared/2fd142260e/509fdc8981.474a6.js": "95f5a0e3a08e58f17f111f6390c236af019b5dd33ca7dba87f0f25d43e0db8db",
+      "shared/2fd142260e/index.js": "ad1b606caa531db27e17bc60c37659a757eb8713b99e7b8d0b9c8f96a8b16e75"
+    },
+    "assets": [
+      {
+        "path": "shared/2fd142260e/bda72ae599.8349b.png",
+        "file": "games/buffalo-win/frontend/shared/2fd142260e/bda72ae599.8349b.png",
+        "sha256": "eeb5b2a5f27b25c25d607dc8b6c4cdcf3f7c7d4dc18cf8e1472dad73708eb9e9"
+      },
+      {
+        "path": "shared/2fd142260e/ebe665d1bb.5d084.png",
+        "file": "games/buffalo-win/frontend/shared/2fd142260e/ebe665d1bb.5d084.png",
+        "sha256": "ca77d8c2d5c8e96411a01f106bac63f6696bd8406c9f789301d86cefacbbe504"
+      }
+    ]
+  }
+]

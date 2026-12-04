@@ -1,0 +1,28 @@
+[Unit]
+Description=TES capture relay (loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=gtt-capture
+WorkingDirectory=/opt/gtt-capture
+LoadCredential=config:/etc/gtt-capture/config.json
+ExecStart=/usr/bin/node /opt/gtt-capture/service.mjs ${CREDENTIALS_DIRECTORY}/config
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+UMask=0077
+MemoryMax=256M
+CPUQuota=35%
+TasksMax=48
+Nice=10
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

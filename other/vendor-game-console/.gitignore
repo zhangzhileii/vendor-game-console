@@ -1,0 +1,20 @@
+# 游戏抓取原件、转换成品和封面素材仅在本机保存。
+# tes-catalog.json、转换器规则和测试属于工作台源码。
+/game/
+/completed/
+/cover-materials/
+
+# 任务、钱包、历史版本、回调及商户私有配置。
+instance/
+*.private.json
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.pem
+*.key
+
+# 本机 Python 环境与缓存。
+/.venv/
+__pycache__/
+.pytest_cache/

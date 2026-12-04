@@ -1,0 +1,21 @@
+.game-cover {
+  position: relative; display: inline-flex; box-sizing: border-box; flex: 0 0 auto;
+  width: 36px; height: 36px; margin: 0; padding: 0; overflow: hidden;
+  align-items: center; justify-content: center; vertical-align: middle;
+  border: 1px solid #b9cec5; border-radius: 5px; color: #265b48;
+  background: #eaf1ec; font: bold 11px/1.1 Arial, sans-serif;
+}
+button.game-cover { cursor: zoom-in; }
+button.game-cover:focus { outline: 2px solid #17826a; outline-offset: 2px; }
+.game-cover img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #edf4ef; }
+.game-cover img[hidden], .game-cover-preview[hidden] { display: none; }
+.game-cover-brand { position:absolute; bottom:0; right:0; padding:0 2px; border-radius:2px; background:#20483c; color:white; font:9px/12px sans-serif; }
+.game-cover-preview { position: fixed; z-index: 1000; box-sizing: border-box; width: 168px; max-width: 92vw;
+  pointer-events: none; padding: 6px; background: #fff; border: 1px solid #a9beb4; border-radius: 7px;
+  box-shadow: 0 4px 18px rgba(30,57,45,.22); color: #1f382f; font: 13px/1.35 Arial, sans-serif; }
+.game-cover-preview img { display: block; width: 100%; height: 150px; max-height: 45vh; object-fit: contain; }
+.game-cover-preview span { display: block; margin-top: 4px; text-align: center; }
+.game-cover-platform { width:52px; background:#fff; color:#242830; cursor:zoom-in; }
+.game-cover-platform strong { margin-bottom:7px; font:600 9px/1.2 Arial,sans-serif; white-space:nowrap; }
+.game-cover-wordmark-large { display:block; padding:35px 0; text-align:center; color:#242830; font:600 16px/1.4 Arial,sans-serif; }
+.game-cover-preview img[hidden], .game-cover-preview .game-cover-wordmark-large[hidden] { display:none; }

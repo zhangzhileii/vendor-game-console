@@ -1,0 +1,7 @@
+{
+  "name": "vendor-game-console-history",
+  "private": true,
+  "dependencies": {
+    "typescript": "5.9.3"
+  }
+}

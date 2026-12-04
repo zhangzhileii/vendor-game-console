@@ -1,0 +1,17 @@
+[
+  {
+    "script_sha256": "72cb24084bdd6af5055136879a5c59496f8b32ed981435f5388fcd7c707892c0",
+    "panel": "小红帽奖励加载",
+    "action": "让小红帽力量达到 18，等到出拳界面加载完成，再操作到最后一次免费旋转和结算。",
+    "paths": [
+      "/18/assets/resources/import/02/02ef36584.72c02.json",
+      "/18/assets/resources/import/07/075c0db3f.0f695.json",
+      "/18/assets/resources/import/07/07f5db181.d7391.json",
+      "/18/assets/resources/import/0d/0d7e22f89.ead33.json",
+      "/18/assets/resources/import/0d/0da4af346.f000e.json",
+      "/18/assets/resources/import/0f/0f778ed2b.2af93.json",
+      "/18/assets/resources/import/95/95a48106-d0e9-433e-836e-f835f67fab9c.898e1.json",
+      "/18/assets/resources/import/d9/d93d5f6b-1825-4087-9eb2-874a0dbfa2c3.81e62.json"
+    ]
+  }
+]
