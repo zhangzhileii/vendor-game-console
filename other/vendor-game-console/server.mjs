@@ -12,6 +12,7 @@ import { createMerchantProfiles } from './merchant-profiles.mjs';
 import {createGameExport} from './game-export.mjs';
 import {createMachineAccount} from './machine-account.mjs';
 import {createDeviceQueue} from './device-queue.mjs';
+import {createSharedGameStatus} from './shared-game-status.mjs';
 import { createWorklist } from './worklist.mjs';
 import { createGameLogos } from './game-logos.mjs';
 import { createVendorConnection } from './vendor-connection.mjs';
@@ -65,7 +66,7 @@ async function bodyOf(request, limit) {
   throw problem(400, '请求格式无效。');
 }
 
-export function createConsole({requireDeviceAccount=true,machineAccount,catalog, tes, vendorConnection, merchants, stateDir, readCaptureGames, captureWorker, recorderOptions, conversionOptions={}, publicationOptions={}, readRounds=()=>null, readGameRounds, walletClosed=()=>false, withUnsettledRejection, logos = createGameLogos()}) {
+export function createConsole({requireDeviceAccount=true,machineAccount,catalog, tes, vendorConnection, merchants, stateDir, initialSpinTarget=0, readCaptureGames, captureWorker, recorderOptions, conversionOptions={}, publicationOptions={}, readRounds=()=>null, readGameRounds, walletClosed=()=>false, withUnsettledRejection, logos = createGameLogos()}) {
   const games = catalog.map(row => ({...row, id:'tes-' + row.externalId, provider:'FP / ' + row.brand,
     mode:'vendor', recovery:'reopen', signals:false, renew:true, logoUrl:logos.urlFor('tes-'+row.externalId),
     brandLogoUrl:logos.urlForBrand?.(row.brand) || null}));
@@ -107,8 +108,9 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
   }
   if (stateDir && merchants?.coordination) mkdirSync(stateDir,{recursive:true});
   const deviceQueue=merchants?.coordination && createDeviceQueue(merchants.coordination,stateDir);
+  const sharedStatus=merchants?.coordination?.saveStatuses && createSharedGameStatus(merchants.coordination);
   const claimed=(ids,fn)=>deviceQueue ? deviceQueue.run(ids,fn) : fn();
-  const worklist = createWorklist(gamesById.keys(), {stateDir,deviceQueue,captureReader:captureGames,readRounds,walletClosed,withUnsettledRejection,merchantMode:merchants?.modeFor,
+  const worklist = createWorklist(gamesById.keys(), {stateDir,initialSpinTarget,deviceQueue,captureReader:captureGames,readRounds,walletClosed,withUnsettledRejection,merchantMode:merchants?.modeFor,
     matchesArchivedSettlement:merchants?.matchesArchivedSettlement,
     setupRestored(id,since) {
       const state=vendor.read();
@@ -136,6 +138,10 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
   }
   function withArchives(data) {
     if (deviceQueue?.enabled()) { void syncClaims(); data.deviceQueue=deviceQueue.view(); }
+    if (sharedStatus && deviceQueue.enabled()) {
+      if (data.captureAvailable!==false) void sharedStatus.publish(data.games);
+      sharedStatus.overlay(data);
+    }
     if (readGameRounds) {
       for (const [gameId,rounds] of readGameRounds(data.spinWalletStart || 0)) {
         const game = data.games['tes-'+gameId];
@@ -473,6 +479,11 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
       if (req.method === 'GET') return json(res, 200, withArchives(await worklist.read(owner)));
       if (req.method !== 'POST') throw problem(405, '请求方式无效。');
       const input = await bodyOf(req,4096);
+      if (input.action==='status' && sharedStatus && deviceQueue.enabled()) {
+        const data=await worklist.read(owner);
+        await sharedStatus.mark(input,data.games[input.gameId]);
+        return json(res,200,withArchives(data));
+      }
       if (input.action !== 'next') return json(res,200,withArchives(await worklist.change(input,owner)));
       merchants?.checkQueueReady?.();
       const leave = admit();
@@ -596,7 +607,11 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
   let claimRefresh=null;
   const claimTimer=deviceQueue && setInterval(()=>{
     if (claimRefresh || preparing || prepared || !merchants.coordination.snapshot().online || !merchants.coordination.snapshot().profile?.name) return;
-    claimRefresh=Promise.resolve().then(()=>worklist.refreshClaimObservation()).then(syncClaims)
+    claimRefresh=Promise.resolve().then(()=>worklist.refreshClaimObservation()).then(async()=>{
+      if (sharedStatus && merchants.coordination.snapshot().statusSupported && !preparing && !prepared && lastGames)
+        await sharedStatus.publish(worklist.readStates());
+      return syncClaims();
+    })
       .catch(()=>{}).finally(()=>{claimRefresh=null;});
   },5000);
   claimTimer?.unref();
@@ -651,7 +666,7 @@ async function main() {
   const catalog = JSON.parse(readFileSync(path.join(root,'tes-catalog.json'),'utf8')).games;
   const uiPort = Number(env.FP_CONSOLE_PORT || 18118);
   const callbackPort = Number(env.FP_CALLBACK_PORT || 18119);
-  const ui = createConsole({catalog,merchants,machineAccount:process.platform==='win32' ? createMachineAccount(path.join(root,'instance')) : null,tes:merchants.tes,vendorConnection:merchants.vendorConnection,
+  const ui = createConsole({catalog,merchants,initialSpinTarget:1000,machineAccount:process.platform==='win32' ? createMachineAccount(path.join(root,'instance')) : null,tes:merchants.tes,vendorConnection:merchants.vendorConnection,
     readRounds:merchants.readRounds,readGameRounds:merchants.readGameRounds,walletClosed:merchants.walletClosed,
     withUnsettledRejection:merchants.withUnsettledRejection,stateDir:path.join(root,'instance','worklist')});
   const callback = createCallbackServer(merchants);

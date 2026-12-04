@@ -69,6 +69,9 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
     PRAGMA user_version=1; COMMIT;`);
   else if (version!==1 && version!==2) throw Error('中继数据库版本不兼容');
   if (version<2) migrateCoordination(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS shared_game_status (
+    game_id TEXT PRIMARY KEY, writer TEXT NOT NULL, auto TEXT NOT NULL, manual TEXT,
+    captured INTEGER NOT NULL, rev INTEGER NOT NULL, changed INTEGER NOT NULL UNIQUE)`);
   db.exec('CREATE TABLE IF NOT EXISTS device_pairing (digest TEXT PRIMARY KEY, issuer TEXT NOT NULL, expires INTEGER NOT NULL, device TEXT UNIQUE)');
   const paired=d=>!!db.prepare('SELECT 1 FROM device_pairing WHERE device=?').get(d);
   const admitted=d=>devices.includes(d) || paired(d);
@@ -96,6 +99,7 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
       if (action==='acknowledge') coordination.acknowledge(d,b);
       if (action==='inventory') coordination.inventory(d,b);
       if (action==='profile') coordination.saveName(d,b);
+      if (action==='game-status/change') coordination.saveStatuses(d,b);
       if (action==='game-claims/change') {
         if (b.action==='release' && ([...signing].some(x=>x.device===d) || [...pending.values()].some(x=>x.device===d)))
           fail(409,'仍有签发或回调正在处理。');
@@ -115,9 +119,9 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
       db.exec('COMMIT');
     } catch(e) { db.exec('ROLLBACK'); throw e; }
   }
-  function state(d,since) {
+  function state(d,since,statusSince) {
     const bound=get(d);
-    return {...coordination.view(d,since),slot:bound?.slot||'',rev:bound?.rev||0,slots:slots.map(s=>({...s,
+    return {...coordination.view(d,since),...coordination.statusView(statusSince),slot:bound?.slot||'',rev:bound?.rev||0,slots:slots.map(s=>({...s,
       owner:coordination.profile(owner(s.id) || '')?.id || null,
       status:!has(s.id)?'unconfigured':bound?.slot===s.id?'mine':owner(s.id)?'occupied':'free'}))};
   }
@@ -129,7 +133,7 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
     for (const job of pending.values()) if (job.device===d && !job.sent && jobs.length<32) {
       job.sent=true; jobs.push(job.message);
     }
-    send(w.res,200,{...state(d,w.since),jobs});
+    send(w.res,200,{...state(d,w.since,w.statusSince),jobs});
   }
   async function callback(path,b,res) {
     const slot=Object.keys(merchants).find(id=>same(b.operator_token,merchants[id].operator));
@@ -155,7 +159,7 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
     if (req.method==='GET' && req.url==='/health') return send(res,200,{service:'tes-relay',version:2});
     if (req.method!=='POST') fail(404,'无此接口');
     if (paths.includes(req.url)) return callback(req.url,await body(req),res);
-    const action=/^\/device\/(pair|issue-code|poll|switch|result|sign|profile|inventory|acknowledge|game-claims\/query|game-claims\/change)$/.exec(req.url)?.[1];
+    const action=/^\/device\/(pair|issue-code|poll|switch|result|sign|profile|inventory|acknowledge|game-claims\/query|game-claims\/change|game-status\/query|game-status\/change)$/.exec(req.url)?.[1];
     if (!action) fail(404,'无此接口');
     const key=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'')?.[1];
     const d=key && hash(key);
@@ -184,15 +188,18 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
     }
     if (action==='profile' && paired(d) && typeof b.name==='string' && b.name.normalize('NFKC').trim().toLowerCase()==='a-lei')
       fail(403,'配对设备不可使用管理员名称。');
+    if (action==='profile' && typeof b.name==='string' &&
+        db.prepare('SELECT 1 FROM device_pairing WHERE digest=?').get(hash(b.name.normalize('NFKC').trim().toLowerCase())))
+      fail(400,'配对码不能用作设备名称，请为电脑起一个名字。');
     bind(d,run,action,b);
     if (action==='poll') {
       flush(d);
-      const w={res,since:b.since,timer:setTimeout(()=>flush(d),pollMs)};
+      const w={res,since:b.since,statusSince:b.statusSince,timer:setTimeout(()=>flush(d),pollMs)};
       waiting.set(d,w);
       res.once('close',()=>{if(waiting.get(d)===w){waiting.delete(d);clearTimeout(w.timer);}});
       if (b.first || [...pending.values()].some(j=>j.device===d && !j.sent)) flush(d);
-    } else if (['switch','profile','inventory','acknowledge','game-claims/query','game-claims/change'].includes(action)) {
-      send(res,200,state(d,b.since));
+    } else if (['switch','profile','inventory','acknowledge','game-claims/query','game-claims/change','game-status/query','game-status/change'].includes(action)) {
+      send(res,200,state(d,b.since,b.statusSince ?? (action==='game-status/query' ? 0 : undefined)));
     } else if (action==='result') {
       const job=pending.get(b.id);
       if (!job || job.device!==d || !job.sent) fail(409,'回调已结束或归属不符');

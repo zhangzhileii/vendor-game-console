@@ -40,8 +40,8 @@
       if(naming || !merchantState || !merchantState.relay.profile) return;
       naming=true; draw();
       request('/api/device-profile','POST',{name:nameInput.value,rev:editingRev===null?merchantState.relay.profile.rev:editingRev})
-        .then(function(data){merchantState=data;editingRev=null;nameInput.value=data.relay.profile.name;try { localStorage.setItem('fp.deviceAccount',nameInput.value); } catch (e) {}
-          notice('设备账号已保存。');},
+        .then(function(data){merchantState=data;editingRev=null;nameInput.value=data.relay.profile.name;
+          notice('设备名称已保存。');},
           function(error){notice(error.message);editingRev=null;})
         .then(function(){naming=false;draw();refresh();});
     };

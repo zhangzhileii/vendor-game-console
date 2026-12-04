@@ -48,9 +48,9 @@ for line in Path(sys.argv[1]).read_text(encoding='utf-8').splitlines():
         & $python -m pip install --disable-pip-version-check -r $requirement
         if ($LASTEXITCODE) { throw '安装本项目抓取与转换依赖失败。' }
     }
-    $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
-    $chrome = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google/Chrome/Application/chrome.exe'
-    if (!(Test-Path -LiteralPath $edge) -and !(Test-Path -LiteralPath $chrome)) {
+    $installed = & $python (Join-Path $dir 'recorder/installed_browser.py')
+    if ($LASTEXITCODE) { throw '无法核对本机浏览器安装位置。' }
+    if (!$installed) {
         $bundle = & $python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()"
         if ($LASTEXITCODE) { throw '读取 Chromium 安装位置失败。' }
         if (!(Test-Path -LiteralPath $bundle)) {

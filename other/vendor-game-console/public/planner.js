@@ -1228,7 +1228,9 @@ window.createGamePlanner = function (workspace) {
   });
   editor.addEventListener('change', function () {
     if (!editor.value) return;
-    mutate({action:'status', gameId:game.value, status:editor.value === 'auto' ? null : editor.value});
+    mutate({action:'status', gameId:game.value, status:editor.value === 'auto' ? null : editor.value,
+      statusRevision:book.games[game.value].statusRevision || 0,
+      claimRevision:book.deviceQueue && book.deviceQueue.revisions && book.deviceQueue.revisions[game.value] || 0});
   });
   byId('toggle-queue').addEventListener('click', function () {
     if (!book) return;

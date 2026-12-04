@@ -12,6 +12,7 @@ from playwright.async_api import Error as PlaywrightError, async_playwright
 
 from capture_runtime import pg_reply
 from game_probe import PROBE, PROBE_ARGS
+from installed_browser import installed_browser
 from fp_workspace_welcome import resume_welcome
 from fp_frame_input import click_in_game
 from fp_workspace_slow_prompt import check_slow_prompt, dismiss_pg_notice
@@ -35,10 +36,9 @@ async def launch_browser(playwright, *, headless=None):
         headless = os.environ.get('FP_CAPTURE_HEADLESS') == '1'
     # 各厂商站点使用独立输入目标，屏幕外的游戏也能收到点击。
     args = ['--site-per-process']
-    for channel, path in [('msedge', Path(os.environ.get('PROGRAMFILES(X86)', 'C:/Program Files (x86)')) / 'Microsoft/Edge/Application/msedge.exe'),
-                          ('chrome', Path(os.environ.get('PROGRAMFILES', 'C:/Program Files')) / 'Google/Chrome/Application/chrome.exe')]:
-        if not headless and path.is_file():
-            return await playwright.chromium.launch(channel=channel, headless=False, args=args)
+    path = installed_browser() if not headless else None
+    if path:
+        return await playwright.chromium.launch(executable_path=str(path), headless=False, args=args)
     return await playwright.chromium.launch(headless=headless,args=args)
 
 COMMAND_ID = re.compile(r'[0-9a-f]{32}')

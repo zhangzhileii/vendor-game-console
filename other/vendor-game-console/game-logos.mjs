@@ -9,6 +9,8 @@ const magic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const prefix = '/api/game-logos/';
 
 export function createGameLogos(directory = defaultDirectory) {
+  const packaged = directory === defaultDirectory
+    ? createGameLogos(fileURLToPath(new URL('./cover-materials/catalog/',import.meta.url))) : null;
   let entries = new Map(), lastRevision;
   const indexPath = join(directory, 'index.json');
   function load(target, records, pattern, scope) {
@@ -43,10 +45,10 @@ export function createGameLogos(directory = defaultDirectory) {
   return {
     refresh,
     urlFor(id) {
-      return entries.has(id) ? prefix + id + '.png' : null;
+      return entries.has(id) ? prefix + id + '.png' : packaged?.urlFor(id) || null;
     },
     urlForBrand(brand) {
-      return entries.has('brand/'+brand) ? prefix+'brand/'+brand+'.png' : null;
+      return entries.has('brand/'+brand) ? prefix+'brand/'+brand+'.png' : packaged?.urlForBrand(brand) || null;
     },
     async serve(req, res) {
       const path = req.url.split('?', 1)[0];
@@ -56,6 +58,7 @@ export function createGameLogos(directory = defaultDirectory) {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.writeHead(405, { Allow: 'GET, HEAD' }).end();
       } else if (!entry) {
+        if (packaged) return packaged.serve(req,res);
         res.writeHead(404, { 'Cache-Control': 'no-store' }).end();
       } else {
         try {

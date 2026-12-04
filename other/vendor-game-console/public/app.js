@@ -367,7 +367,9 @@
     }
     var mode = item.game.mode === 'check' ? '本机自检' : (item.game.mode === 'demo' ? '试玩' : '厂商接入');
     item.info.textContent = item.game.provider + ' · ' + mode + (item.captureStopped ? ' · 此窗采集已停止' : '') +
-      (item.spinTarget ? ' · Spin ' + (item.spinCount || 0) + '/' + item.spinTarget + ' · ' + (item.spinLabel || '等待进入游戏') : '');
+      (item.spinTarget ? ' · Spin ' + (item.spinCount || 0) + '/' + item.spinTarget + ' · ' +
+        (managedCapture(item) ? item.spinLabel || '等待进入游戏' : '请在录制工作台运行自动 Spin') :
+        item.acknowledged && !isCheck(item.game) ? ' · 手动采集（本窗 Spin 上限为 0）' : '');
   }
 
   function brandOf(game) { return game.brand || game.provider; }

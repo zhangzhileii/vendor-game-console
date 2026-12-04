@@ -35,7 +35,7 @@ function transaction(db, action) {
   }
 }
 
-function migrate(db) {
+function migrate(db, initialSpinTarget) {
   transaction(db, () => {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
     if (!tables.length) {
@@ -48,6 +48,8 @@ function migrate(db) {
       db.exec(migrations[i].sql);
       db.prepare('INSERT INTO worklist_migrations VALUES(?,?)').run(i+1,migrations[i].checksum);
     }
+    if (!tables.length && initialSpinTarget>0)
+      db.prepare("UPDATE worklist_settings SET spin_target=?, spin_mode='dynamic' WHERE id=1").run(initialSpinTarget);
   });
 }
 
@@ -72,13 +74,13 @@ function batch(row, tab, totals, issues) {
     windowIds:ownedByTab ? JSON.parse(row.window_ids) : [],closedWindowIds:ownedByTab ? JSON.parse(row.closed_ids) : []};
 }
 
-export function createWorklist(gameIds, {stateDir, captureReader, deviceQueue, signingWindows=()=>[], readRounds=()=>null, walletClosed=()=>false, withUnsettledRejection, merchantMode=()=>'default', setupRestored=()=>false, matchesArchivedSettlement=()=>false, now=Date.now} = {}) {
+export function createWorklist(gameIds, {stateDir, initialSpinTarget=0, captureReader, deviceQueue, signingWindows=()=>[], readRounds=()=>null, walletClosed=()=>false, withUnsettledRejection, merchantMode=()=>'default', setupRestored=()=>false, matchesArchivedSettlement=()=>false, now=Date.now} = {}) {
   const ids = new Set(gameIds);
   if (stateDir) mkdirSync(stateDir, {recursive:true});
   const db = new DatabaseSync(stateDir ? join(stateDir, 'worklist.sqlite') : ':memory:');
   try {
     db.exec('PRAGMA busy_timeout=5000');
-    migrate(db);
+    migrate(db,initialSpinTarget);
   } catch (error) {
     db.close();
     throw error;

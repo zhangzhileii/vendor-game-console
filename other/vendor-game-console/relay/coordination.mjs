@@ -27,6 +27,41 @@ export function createCoordination(db,catalog,now) {
   const profile=d=>db.prepare('SELECT public_id AS id,name,rev FROM device_profile WHERE device=?').get(d);
   const latest=()=>db.prepare('SELECT coalesce(max(changed),0) AS n FROM game_claim').get().n;
   const lookup=id=>db.prepare('SELECT * FROM game_claim WHERE game_key=?').get(keys.get(id) || '');
+  const statuses=new Set(['unseen','recording','not_entered','unmet','failed','success','completed','rework','needs_adapter']);
+  function statusView(since) {
+    if (!Number.isSafeInteger(since) || since<0) return {};
+    const cursor=db.prepare('SELECT coalesce(max(changed),0) AS n FROM shared_game_status').get().n;
+    const rows=db.prepare(`SELECT s.game_id AS gameId,p.public_id AS writer,s.auto,s.manual,s.captured,s.rev
+      FROM shared_game_status s JOIN device_profile p ON p.device=s.writer WHERE changed>?`).all(since>cursor?0:since);
+    return {statusCursor:cursor,statusRows:rows};
+  }
+  function saveStatuses(d,b) {
+    if (!profile(d)) fail(409,'请先填写设备名称。');
+    if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length>32) fail(400,'状态提交数量无效。');
+    for (const row of b.rows) {
+      if (!row || !keys.has(row.gameId) || !['observe','mark'].includes(row.kind) ||
+          !statuses.has(row.auto) || !(row.manual===null || statuses.has(row.manual)) ||
+          typeof row.captured!=='boolean' || !Number.isSafeInteger(row.rev) || !Number.isSafeInteger(row.claimRev))
+        fail(400,'游戏状态或版本无效。');
+      checkInventory(row.gameId);
+      const claim=lookup(row.gameId);
+      if ((claim?.rev || 0)!==row.claimRev || (claim?.device && claim.device!==d))
+        fail(409,'游戏归属已变化，请刷新游戏列表。');
+      const old=db.prepare('SELECT * FROM shared_game_status WHERE game_id=?').get(row.gameId);
+      if ((old?.rev || 0)!==row.rev) fail(409,'游戏状态已更新，请刷新后重试。');
+      if (row.kind==='observe' && old && old.writer!==d && !claim?.device)
+        fail(409,'该游戏的状态由上次采集设备维护。');
+      const auto=row.kind==='mark' && old ? old.auto : row.auto;
+      let manual=row.kind==='observe' && old ? old.manual : row.manual;
+      if (row.kind==='observe' && manual==='completed' && !row.passedJob) manual=null;
+      if ((row.kind==='observe' && row.auto==='completed' || row.manual==='completed') &&
+          !(Number.isSafeInteger(row.passedJob) && row.passedJob>0)) fail(409,'已完成需要正式转换作业。');
+      const writer=row.kind==='mark' && old ? old.writer : d;
+      db.prepare(`INSERT OR REPLACE INTO shared_game_status VALUES(?,?,?,?,?,?,
+        (SELECT coalesce(max(changed),0)+1 FROM shared_game_status))`)
+        .run(row.gameId,writer,auto,manual,Number(row.captured || !!old?.captured),row.rev+1);
+    }
+  }
   function saveName(d,b) {
     if (typeof b.name!=='string') fail(400,'请输入设备名称。');
     const name=b.name.normalize('NFKC').trim(), key=name.toLowerCase();
@@ -114,5 +149,5 @@ export function createCoordination(db,catalog,now) {
     if (!keys.has(b.gameId)) fail(400,'游戏身份无效。');
     db.prepare('DELETE FROM retired_game WHERE game_id=? AND device=?').run(b.gameId,d);
   }
-  return {profile,saveName,own,change,view,inventory,acknowledge};
+  return {profile,saveName,own,change,view,inventory,acknowledge,statusView,saveStatuses};
 }

@@ -12,6 +12,8 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
   const run=randomUUID(), stop=new AbortController();
   let info={slot:'',rev:0,slots:slots.map(s=>({...s,status:'unknown'}))}, seen=0, issue='正在连接固定中继', changing=false;
   const claims=new Map();
+  const gameStatuses=new Map();
+  let statusCursor=0, statusSupported=false;
   let pairingRequired=false;
   let loginIssue='正在连接 GTT 中继，请稍候。';
   let cursor=0,protocol=0,newestState=0,requestCount=0;
@@ -29,7 +31,7 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
   async function sync(action,data) {
     const order=++requestCount;
     let res;
-    try {res=await post(action,{...data,since:cursor});}
+    try {res=await post(action,{...data,since:cursor,statusSince:statusCursor});}
     catch {throw Object.assign(Error('中继响应未确认，原操作已保留待核对。'),{statusCode:503,retryable:true});}
     if (!res.ok) {
       if ([403,409,400].includes(res.status)) {
@@ -44,6 +46,13 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
     if (next.protocol===2 && Array.isArray(next.claims)) {
       for (const row of next.claims) if (!claims.has(row.gameId) || row.changed>=claims.get(row.gameId).changed) claims.set(row.gameId,row);
       cursor=Math.max(cursor,next.cursor);
+    }
+    if (Array.isArray(next.statusRows) && Number.isSafeInteger(next.statusCursor)) {
+      statusSupported=true;
+      for (const row of next.statusRows) {
+        if (row.rev>(gameStatuses.get(row.gameId)?.rev || 0)) gameStatuses.set(row.gameId,row);
+      }
+      statusCursor=Math.max(next.statusCursor,statusCursor);
     }
     if (order>=newestState && next.rev>=info.rev) {
       newestState=order;
@@ -98,7 +107,16 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
         if (action==='pair') pairingRequired=false;
         return result;
       },
-      snapshot:()=>({pairingRequired,loginIssue:online() ? (protocol===2?'':'GTT 已连接，但中继未提供 v2 设备账号接口，请核对中继版本。') : loginIssue,protocol,online:online() && protocol===2,profile:info.profile,migration:info.migration,retired:info.retired || [],owners:info.owners || [],claims}),
+      snapshot:()=>({pairingRequired,loginIssue:online() ? (protocol===2?'':'GTT 已连接，但中继未提供 v2 设备账号接口，请核对中继版本。') : loginIssue,protocol,online:online() && protocol===2,profile:info.profile,migration:info.migration,retired:info.retired || [],owners:info.owners || [],claims,gameStatuses,statusSupported}),
+      async saveStatuses(rows) {
+        available();
+        if (!statusSupported) throw conflict('GTT 尚未启用游戏状态同步。');
+        try { await sync('game-status/change',{rows}); }
+        catch (error) {
+          if (error.definitive) await sync('game-status/query',{}).catch(()=>{});
+          throw error;
+        }
+      },
       available,
       async acknowledge(gameId){available();await sync('acknowledge',{gameId});},
       async inventory(games){available();await sync('inventory',{games});},
