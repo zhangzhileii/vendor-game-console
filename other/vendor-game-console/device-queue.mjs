@@ -85,9 +85,9 @@ export function createDeviceQueue(remote,stateDir) {
     });
   }
   let issue='',lastInventory='';
-  async function reconcile(getDemand) {
-    if (syncing || closed || !snapshot().online || !snapshot().profile?.name) return;
-    syncing=true;
+  async function reconcile(getDemand,priorityId) {
+    if ((!priorityId && syncing) || closed || !snapshot().online || !snapshot().profile?.name) return;
+    if (!priorityId) syncing=true;
     try { await serialize(async()=>{
       const demand=getDemand();
       if (!demand) return;
@@ -107,7 +107,7 @@ export function createDeviceQueue(remote,stateDir) {
         catch(e) {issue=e.message;if (!e.definitive) return;}
       }
       const replayIds=db.prepare('SELECT game FROM intent').all().map(r=>r.game);
-      const ids=new Set([...replayIds,...demand.keys(),...[...snapshot().claims].filter(([,r])=>r.owner && r.owner===snapshot().profile.id).map(([id])=>id)]);
+      const ids=priorityId ? [priorityId] : new Set([...replayIds,...demand.keys(),...[...snapshot().claims].filter(([,r])=>r.owner && r.owner===snapshot().profile.id).map(([id])=>id)]);
       // 每次只推进一小批变更，优先把本机操作让给操作员。
       let changes=0;
       for (const id of ids) {
@@ -132,7 +132,7 @@ export function createDeviceQueue(remote,stateDir) {
           if (e.statusCode!==409) break;
         }
       }
-    }); } catch(e) { issue=e.message; } finally { syncing=false; }
+    }); } catch(e) { issue=e.message; } finally { if (!priorityId) syncing=false; }
   }
   return {run,reconcile,enabled,enqueue,onRestore:fn=>{restoreEnqueue=fn;},mine:id=>!enabled() || mine(id),foreign:id=>(snapshot().retired || []).includes(id) || !!snapshot().migration?.collisions[id] || !!claim(id)?.owner && !mine(id),
     view() {

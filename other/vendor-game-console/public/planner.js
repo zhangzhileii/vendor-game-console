@@ -48,7 +48,10 @@ window.createGamePlanner = function (workspace) {
       return {free:q.available && !holding,text:!q.available?'设备归属待核对':holding?'本机队列待同步':'可加入队列'};
     }
     if (g.conflict) return {text:g.name+' · 旧队列冲突'};
-    var text=g.name+' · '+(!q.online || !g.online?'离线，状态待核对':g.windows?'开窗中 · '+g.windows+' 窗':'排队中');
+    var phase=queuePhases.get(id);
+    var detail=!g.mine?'设备已占用':phase==='pending'?'排队中':phase==='blocked'?'待重试':
+      phase==='active'?'正在开窗':'等待释放占用';
+    var text=g.name+' · '+(!q.online || !g.online?'离线，状态待核对':g.windows?'开窗中 · '+g.windows+' 窗':detail);
     return {mine:g.mine,other:!g.mine,open:q.online && g.online && g.windows>0,text:text};
   }
   function blocked(id) {
@@ -94,7 +97,7 @@ window.createGamePlanner = function (workspace) {
   }
   function choosingCatalogOption() {
     var active = document.activeElement;
-    if (!results.hidden && (pickerOpen || list.contains(active))) return true;
+    if (!results.hidden) return false;
     if (active !== game && active !== brand) return false;
     try { return active.matches(':open'); }
     catch (_) { return true; } // 旧版浏览器在选择器失去焦点后更新选项。
@@ -886,10 +889,6 @@ window.createGamePlanner = function (workspace) {
     if (device) {pill.classList.add('claim-history');desc.appendChild(pill);} else row.appendChild(pill);
     row.addEventListener('click', function () {
       game.value = item.id;
-      if (pickerOpen) {
-        toggleResults(false);
-        game.focus();
-      }
       selected();
       if (!results.hidden) window.gameCover.preview(cover);
     });
@@ -898,18 +897,33 @@ window.createGamePlanner = function (workspace) {
 
     return card;
   }
+  var renderedResultsKey;
   function renderResults() {
-    window.gameCover.hide();
     var rows = matches.filter(function (item) { return pickerOpen || !workspace.isCheck(item); });
+    byId('results-count').textContent = (brand.value || '全部厂牌') + ' · ' + (labels[filter.value] || '全部状态') + '　' + rows.length + ' 款';
+    var key=JSON.stringify(rows.map(function(item) {
+      var device=deviceState(item.id);
+      return [item.id,item.name,item.logoUrl,item.brandLogoUrl,statusOf(item),device && device.text,queuePhases.get(item.id)];
+    }));
+    if (renderedResultsKey===key) return;
+    renderedResultsKey=key;
+    window.gameCover.hide();
+    var focused=document.activeElement && document.activeElement.closest('.game-result');
+    var scroll=list.scrollTop;
     var cards = document.createDocumentFragment();
     rows.forEach(function (item) { cards.appendChild(resultButton(item)); });
     list.textContent = '';
     list.appendChild(cards);
-    byId('results-count').textContent = (brand.value || '全部厂牌') + ' · ' + (labels[filter.value] || '全部状态') + '　' + rows.length + ' 款';
+    if (focused) {
+      var nextFocus=list.querySelector('[data-game-id="'+focused.dataset.gameId+'"]');
+      if (nextFocus) nextFocus.focus({preventScroll:true});
+    }
+    list.scrollTop=scroll;
     if (!rows.length) list.appendChild(node('p', 'queue-empty', '没有符合条件的游戏'));
   }
   function toggleResults(open) {
     results.hidden = !open;
+    try { sessionStorage.setItem('fp.catalog.expanded',open?'1':'0'); } catch (_) {}
     if (!open) pickerOpen = false;
     browse.setAttribute('aria-expanded', String(open));
     game.setAttribute('aria-expanded', String(!results.hidden && pickerOpen));
@@ -922,7 +936,7 @@ window.createGamePlanner = function (workspace) {
   function openPicker(event) {
     if (!window.gameCover || game.disabled) return;
     event.preventDefault();
-    if (pickerOpen && !results.hidden) { toggleResults(false); game.focus(); return; }
+    if (pickerOpen && !results.hidden) return;
     pickerOpen = true;
     toggleResults(true);
     var first = list.querySelector('[aria-pressed="true"]') || list.querySelector('button');
@@ -939,9 +953,7 @@ window.createGamePlanner = function (workspace) {
   game.addEventListener('keydown', function (event) {
     if (event.key===' ' || event.key==='Enter' || event.key==='F4' || event.key==='ArrowDown' && event.altKey) openPicker(event);
   });
-  results.addEventListener('keydown', function (event) {
-    if (event.key==='Escape' && pickerOpen) { toggleResults(false); game.focus(); }
-  });
+
   function renderWindowResults(rows) {
     var key = JSON.stringify(rows);
     if (windowResultsKey === key) return;
@@ -1005,7 +1017,7 @@ window.createGamePlanner = function (workspace) {
     numericInputs.forEach(function (input) {
       if (!settingWrites.has(input) && document.activeElement !== input) input.value = savedValue(input);
     });
-    if (states !== statusesKey || force) { statusesKey = states; optionsPending = true; }
+    if (states !== statusesKey || queueChanged || force) { statusesKey = states; optionsPending = true; }
     if (optionsPending) flushOptions();
     if ((queueChanged || changed) && !results.hidden) updateResultCounts();
     windowsKey = mounts;
@@ -1250,8 +1262,9 @@ window.createGamePlanner = function (workspace) {
       select.addEventListener(type,function () { if (optionsPending) setTimeout(flushOptions,0); });
     });
   });
-  deviceFilter.addEventListener('change',function(){filterGames();toggleResults(true);});
-  filter.addEventListener('change', function () { filterGames(); toggleResults(true); });
+  deviceFilter.addEventListener('change',filterGames);
+  filter.addEventListener('change',filterGames);
+  try { if (sessionStorage.getItem('fp.catalog.expanded')==='1') toggleResults(true); } catch (_) {}
   browse.addEventListener('click', function () { toggleResults(results.hidden); });
   byId('close-results').addEventListener('click', function () { toggleResults(false); browse.focus(); });
 

@@ -854,15 +854,14 @@ export function createWorklist(gameIds, {stateDir, initialSpinTarget=0, captureR
     claimDemand(getSettlingWindows) {
       if (!captureAvailable || !claimObservationReliable || now()-sampledConditionsAt>20000) return null;
       const demand=new Map(queue.all().map(r=>[r.game_id,0]));
-      // 已明确移出的旧批次可保留待核对记录；回调期限结束后，这类历史记录不再占用设备。
-      const holds=db.prepare(`WITH removed AS (
-        SELECT game_id,max(coalesce(fifo,sequence)) AS through FROM queue_items WHERE phase='removed' GROUP BY game_id
-      )
-      SELECT s.game_id,s.window_id,(s.closed=1 AND s.archived=1 AND s.pending IS NOT NULL
-        AND (s.failure_reason='receipt_timeout' OR (s.phase='cancelled' AND s.failure_reason IS NULL))
-        AND coalesce(q.fifo,q.sequence)<=r.through) AS historic
+      // 终态票的旧录制可能还保留待核对标记。实际窗口和可回调的钱包分别核对。
+      const holds=db.prepare(`SELECT s.game_id,s.window_id,
+        (q.phase IN ('finished','removed') AND (s.closed=1 OR EXISTS
+          (SELECT 1 FROM json_each(q.closed_ids) WHERE value=s.window_id))
+          AND s.phase<>'saving' AND coalesce(s.failure_reason,'') NOT IN
+            ('awaiting_reconciliation','reward_unsettled','settlement_mismatch')) AS historic
       FROM spin_runs s LEFT JOIN queue_slots t ON t.window_id=s.window_id
-      LEFT JOIN queue_items q ON q.batch_id=t.batch_id LEFT JOIN removed r ON r.game_id=s.game_id
+      LEFT JOIN queue_items q ON q.batch_id=t.batch_id
       WHERE s.closed=0 OR s.pending IS NOT NULL OR (s.batch_id IS NOT NULL AND s.archived=0)
         OR s.failure_reason IN ('reward_unsettled','settlement_mismatch')`).all();
       let settling;
@@ -874,6 +873,7 @@ export function createWorklist(gameIds, {stateDir, initialSpinTarget=0, captureR
         }
         demand.set(row.game_id,0);
       }
+      for (const gameId of recorderWindows.values()) if (!demand.has(gameId)) demand.set(gameId,0);
       for (const r of allStatuses.all()) {
         const n=JSON.parse(r.mounted_ids || '[]').length;
         if (n || r.recording_count) demand.set(r.game_id,n);

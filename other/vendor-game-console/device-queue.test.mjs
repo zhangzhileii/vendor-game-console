@@ -81,6 +81,12 @@ test('两台工作台从真实目录入队、开窗、移除、释放，过期�
   history.prepare('INSERT INTO queue_slots(window_id,batch_id,position,goal) VALUES(?,?,0,1)').run(historicalWindow,batch.id);
   history.prepare(`INSERT INTO spin_runs(window_id,game_id,target,closed,archived,phase,pending,failure_reason)
     VALUES(?,?,1,1,1,'failed','old-receipt','receipt_timeout')`).run(historicalWindow,gameId);
+  // 更早结束的任务也可能入场失败，没有归档，并且随后才被别的票移出队列。
+  const oldBatch='e'.repeat(32),oldWindow='f'.repeat(32);
+  history.prepare("INSERT INTO queue_items(batch_id,game_id,quantity,phase) VALUES(?,?,1,'finished')").run(oldBatch,gameId);
+  history.prepare('INSERT INTO queue_slots(window_id,batch_id,position,goal) VALUES(?,?,0,1)').run(oldWindow,oldBatch);
+  history.prepare(`INSERT INTO spin_runs(window_id,game_id,target,closed,archived,phase,batch_id,failure_reason)
+    VALUES(?,?,1,1,0,'failed','old-recording','setup_failed')`).run(oldWindow,gameId);
   history.close();
   assert.equal((await win.work({action:'removeGame',gameId,through:initial.games[gameId].queueThrough})).status,200);
   assert.equal((await other.work({...enqueue,claimRevision:undefined})).status,409);

@@ -124,7 +124,7 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
   const conversions=worklist.conversions({games:gamesById,readGameRounds,readRounds,
     archiveRoot,completedDir:path.join(root,'completed'),autoAllowed:()=>!preparing && !prepared,...conversionOptions});
   const publications=worklist.publications({root,manifestPath:conversions.manifestPath,...publicationOptions});
-  function syncClaims() {
+  function syncClaims(priorityId) {
     if (!deviceQueue || preparing || prepared) return;
     return deviceQueue.reconcile(()=>{
       if (vendor.busy() || inFlight || preparing || justHandedOff()) return null;
@@ -134,7 +134,7 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
         demand.set(s.gameId,0);
       for (const id of merchants?.unclosedGames?.() || []) if (!demand.has(id)) demand.set(id,0);
       return demand;
-    });
+    },priorityId);
   }
   function withArchives(data) {
     if (deviceQueue?.enabled()) { void syncClaims(); data.deviceQueue=deviceQueue.view(); }
@@ -484,7 +484,14 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
         await sharedStatus.mark(input,data.games[input.gameId]);
         return json(res,200,withArchives(data));
       }
-      if (input.action !== 'next') return json(res,200,withArchives(await worklist.change(input,owner)));
+      if (input.action !== 'next') {
+        const data=await worklist.change(input,owner);
+        if (['remove','removeGame','removeVerification'].includes(input.action) && deviceQueue?.enabled()) {
+          const id=input.action==='remove'?worklist.batchGame(input.id):input.gameId;
+          await syncClaims(id);
+        }
+        return json(res,200,withArchives(data));
+      }
       merchants?.checkQueueReady?.();
       const leave = admit();
       try {

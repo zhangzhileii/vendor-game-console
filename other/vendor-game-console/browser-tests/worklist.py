@@ -150,6 +150,8 @@ async def verify_covers(page, touch=False):
     await expect(mark).to_contain_text('TES Admin')
     await expect(mark.locator('small')).to_have_text('平台')
     if touch:
+        await mark.scroll_into_view_if_needed()
+        await page.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))')
         await mark.tap()
     else:
         await missing.focus()
@@ -184,8 +186,12 @@ async def verify_covers(page, touch=False):
         await card.locator('.result-info').tap()
     else:
         await card.click()
-    await expect(page.locator('#catalog-results')).to_be_hidden()
+    await expect(page.locator('#catalog-results')).to_be_visible()
     await expect(select).to_have_value('tes-108')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('#catalog-results')).to_be_visible()
+    await page.locator('#close-results').click()
+    await expect(page.locator('#catalog-results')).to_be_hidden()
     await page.locator('#game-search').fill('')
 
 async def verify_status(page):
@@ -215,6 +221,8 @@ async def verify_status(page):
     state=(await read_worklist(page))['games']
     ordered=[rank[state.get(i,{}).get('status','unseen')] for i in await listed_ids(page)]
     assert ordered == sorted(ordered) and set(ordered)==set(rank.values()), ordered
+    if not await page.locator('#catalog-results').is_visible():
+        await page.locator('#browse-results').click()
     colors, markers = set(), set()
     for status in rank:
         await status_filter.select_option(status)
