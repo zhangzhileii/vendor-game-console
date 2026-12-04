@@ -161,7 +161,13 @@ export function createCallbacks(config, { now = Date.now, onAuthenticatedCallbac
         WHERE w.closed_at IS NOT NULL ORDER BY w.closed_at DESC LIMIT 1`).get() || null;
     },
     unclosedGames() {
-      return enabled ? database().prepare('SELECT DISTINCT game_id FROM wallets WHERE closed_at IS NULL').all().map(r=>'tes-'+r.game_id) : [];
+      return enabled ? database().prepare('SELECT DISTINCT game_id FROM wallets WHERE closed_at IS NULL AND expires_at>=?').all(now()-grace).map(r=>'tes-'+r.game_id) : [];
+    },
+    settlingWindows() {
+      if (!enabled) return [];
+      const cutoff=now()-grace;
+      return database().prepare('SELECT window_id FROM wallets WHERE expires_at>=? AND (closed_at IS NULL OR closed_at>=?)')
+        .all(cutoff,cutoff).map(r=>r.window_id);
     },
     hasWindow(windowId) {
       return enabled && Boolean(database().prepare('SELECT 1 FROM wallets WHERE window_id=?').get(windowId));

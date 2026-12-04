@@ -323,3 +323,16 @@ test('两连接共享同一账本，落单失败回滚余额，商户或币种�
   assert.throws(() => open({ currency: 'EUR' }).issue('w3', 'G1'));
   assert.throws(() => open({ operatorToken: 'different-merchant' }).issue('w3', 'G1'));
 });
+
+test('未标关闭的历史钱包在结算宽限结束后不再占用队列', t=>{
+  const {wallet,clock}=scenario(t,{sessionTtlSeconds:1,settlementGraceSeconds:2});
+  const id='b'.repeat(32);
+  wallet.issue(id,'1');
+  clock.ts+=3000;
+  assert.deepEqual(wallet.unclosedGames(),['tes-1']);
+  assert.deepEqual(wallet.settlingWindows(),[id]);
+  clock.ts++;
+  assert.deepEqual(wallet.unclosedGames(),[]);
+  assert.deepEqual(wallet.settlingWindows(),[]);
+  assert.equal(wallet.hasWindow(id),true);
+});

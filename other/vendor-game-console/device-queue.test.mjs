@@ -51,7 +51,7 @@ test('两台工作台从真实目录入队、开窗、移除、释放，过期�
     async function req(path,body,method=body?'POST':'GET') {
       return fetch(local+path,{method,headers:{Cookie:cookie,Origin:local,'Content-Type':'application/json'},body:body && JSON.stringify(body)});
     }
-    const pc={m,server,req,faults,observed,work:body=>req('/api/worklist',body),state:async()=>(await req('/api/worklist')).json()};
+    const pc={m,server,req,faults,observed,instance,work:body=>req('/api/worklist',body),state:async()=>(await req('/api/worklist')).json()};
     pcs.push(pc);
     await until(()=>m.list().relay.online);
     assert.equal(m.list().active,'');
@@ -75,6 +75,13 @@ test('两台工作台从真实目录入队、开窗、移除、释放，过期�
   assert.equal((await win.state()).deviceQueue.games[gameId].windows,0);
   win.observed.push({game_id:gameId,open_windows:[{id,ready:true}],errors:[],windows:[],available:true,session_count:0,file_count:0});
   await until(async()=>{await win.state();return (await other.state()).deviceQueue.games[gameId]?.windows===1;});
+  // 同款旧窗已有归档，但超时的回执标志仍留作对账，旧会话已过期。
+  const history=new DatabaseSync(join(win.instance,'worklist.sqlite'));
+  const historicalWindow='c'.repeat(32);
+  history.prepare('INSERT INTO queue_slots(window_id,batch_id,position,goal) VALUES(?,?,0,1)').run(historicalWindow,batch.id);
+  history.prepare(`INSERT INTO spin_runs(window_id,game_id,target,closed,archived,phase,pending,failure_reason)
+    VALUES(?,?,1,1,1,'failed','old-receipt','receipt_timeout')`).run(historicalWindow,gameId);
+  history.close();
   assert.equal((await win.work({action:'removeGame',gameId,through:initial.games[gameId].queueThrough})).status,200);
   assert.equal((await other.work({...enqueue,claimRevision:undefined})).status,409);
   assert.equal((await win.req('/api/windows/'+id,null,'DELETE')).status,204);

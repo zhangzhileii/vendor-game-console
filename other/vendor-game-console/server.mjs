@@ -128,7 +128,7 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
     if (!deviceQueue || preparing || prepared) return;
     return deviceQueue.reconcile(()=>{
       if (vendor.busy() || inFlight || preparing || justHandedOff()) return null;
-      const demand=worklist.claimDemand();
+      const demand=worklist.claimDemand(merchants?.settlingWindows);
       if (!demand) return null;
       for (const s of windows.values()) if (gamesById.has(s.gameId) && (!s.closed || !s.walletClosed) && !demand.has(s.gameId))
         demand.set(s.gameId,0);

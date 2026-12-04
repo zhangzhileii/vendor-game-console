@@ -94,6 +94,8 @@ export function createMerchantProfiles(root, env, relayOptions) {
       return { code: 1204, data: null, msg: 'Invalid FP credentials' };
     },
     readRounds: id => owner(id)?.wallet.confirmedSpinRounds(id) ?? 0,
+    settlingWindows:()=>new Set([...profiles.values()].flatMap(p=>p.wallet.settlingWindows())),
+    unclosedGames:()=>[...new Set([...profiles.values()].flatMap(p=>p.wallet.unclosedGames()))],
     walletClosed: id => owner(id)?.wallet.walletClosed(id) ?? false,
     matchesArchivedSettlement: p => owner(p.window)?.wallet.matchesArchivedSettlement(p) ?? false,
     withUnsettledRejection: (id, ...args) => owner(id)?.wallet.withUnsettledRejection(id, ...args),
