@@ -13,7 +13,7 @@ $state = Join-Path $dir 'instance'
 $recordFile = Join-Path $state 'console-run.json'
 $portJson = & node.exe --input-type=module -e "import {existsSync,readFileSync} from 'node:fs';import {parseEnv} from 'node:util';const f=process.env.FP_TEST_ENV||process.argv[1];const e=existsSync(f)?parseEnv(readFileSync(f,'utf8')):{};console.log(JSON.stringify([Number(e.FP_CONSOLE_PORT||18118),Number(e.FP_CALLBACK_PORT||18119)]));" (Join-Path $state 'fp-test.env')
 if ($LASTEXITCODE) { throw '读取端口配置失败。' }
-$ports = @($portJson | ConvertFrom-Json)
+$ports = ConvertFrom-Json -InputObject $portJson
 if ($ports.Count -ne 2 -or $ports[0] -eq $ports[1] -or @($ports | Where-Object { $_ -notin 1..65535 }).Count) { throw '工作台和回调需要两个不同的有效端口。' }
 $origin = "http://127.0.0.1:$($ports[0])"
 function Initialize-Recorder {
