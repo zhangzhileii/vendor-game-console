@@ -196,8 +196,8 @@ def _check(args, previous, inputs, navigation, revision, stamp=None, *, force=Tr
     return maintenance_wait(args[0],verified)
 
 
-def recheck(source, stamp, navigation, revision, inputs, *, timeout=100.,force=True):
-    global _pool, _revision, _pinned
+def _published_group(stamp):
+    global _pinned
     from fp_adapter_snapshot import location
     from fp_snapshot_workers import SnapshotWorkers
     pinned = location(MARKER, stamp)
@@ -207,7 +207,31 @@ def recheck(source, stamp, navigation, revision, inputs, *, timeout=100.,force=T
                 if _pinned is not None:
                     _pinned.close()
                 _pinned = SnapshotWorkers(pinned, stamp, MARKER)
-            group = _pinned
+            return _pinned
+    return None
+
+
+def settlement_check(folder, identity, entry, count, stamp):
+    # 对账与规则复验使用同一份已发布解析器。切版期间的结果不能用于解除在途锁。
+    if not needs_pinned_check(stamp):
+        from fp_spin_settlement import settled_checkpoint
+        return settled_checkpoint(folder, identity, entry, count)
+    if not stamp or published() != stamp:
+        return None
+    try:
+        group = _published_group(stamp)
+        if group is None:
+            return None
+        proof = group.run(('settlement', folder, identity, entry, count), 12.)
+        return proof if published() == stamp else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def recheck(source, stamp, navigation, revision, inputs, *, timeout=100.,force=True):
+    global _pool, _revision
+    group = _published_group(stamp)
+    if group is not None:
         ident = source.identity
         args = (source.folder, json.dumps(source.target, sort_keys=True), ident["window_id"],
                 ident["batch_id"], source.saved_panels.root)

@@ -72,7 +72,7 @@ function batch(row, tab, totals, issues) {
     windowIds:ownedByTab ? JSON.parse(row.window_ids) : [],closedWindowIds:ownedByTab ? JSON.parse(row.closed_ids) : []};
 }
 
-export function createWorklist(gameIds, {stateDir, captureReader, signingWindows=()=>[], readRounds=()=>null, walletClosed=()=>false, withUnsettledRejection, merchantMode=()=>'default', setupRestored=()=>false, matchesArchivedSettlement=()=>false, now=Date.now} = {}) {
+export function createWorklist(gameIds, {stateDir, captureReader, deviceQueue, signingWindows=()=>[], readRounds=()=>null, walletClosed=()=>false, withUnsettledRejection, merchantMode=()=>'default', setupRestored=()=>false, matchesArchivedSettlement=()=>false, now=Date.now} = {}) {
   const ids = new Set(gameIds);
   if (stateDir) mkdirSync(stateDir, {recursive:true});
   const db = new DatabaseSync(stateDir ? join(stateDir, 'worklist.sqlite') : ':memory:');
@@ -93,9 +93,9 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
   const saveLaunch = db.prepare('INSERT INTO game_status(game_id,launch_failed) VALUES(?,?) ' +
     'ON CONFLICT(game_id) DO UPDATE SET launch_failed=excluded.launch_failed');
   const spin = createSpinRuns(db,withUnsettledRejection,createBatchSampling(db,stateDir),supplementalStop(db,stateDir));
-  const waves=createCollectionWaves(db,stateDir);
+  const waves=createCollectionWaves(db);
   let archives = new Set();
-  const settings = db.prepare('SELECT auto_enqueue,spin_target,spin_mode,max_windows,load_concurrency FROM worklist_settings WHERE id=1');
+  const settings = db.prepare('SELECT spin_target,spin_mode,max_windows,load_concurrency FROM worklist_settings WHERE id=1');
   const counters = db.prepare('SELECT * FROM spin_counter_epoch WHERE id=1');
   const rememberCapture=db.prepare('INSERT OR IGNORE INTO game_capture_history(game_id) VALUES(?)');
   const captureHistory=db.prepare('SELECT game_id FROM game_capture_history');
@@ -162,8 +162,7 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
     AND NOT EXISTS (SELECT 1 FROM queue_items q WHERE q.game_id=capture_verifications.game_id AND q.phase IN ('pending','current','failed','unmet'))`);
   const claim = db.prepare("UPDATE queue_items SET phase='current',window_ids=?,owner_tab=?,claimed_at=? WHERE batch_id=? AND phase='pending'");
   const saveWindows = db.prepare('UPDATE queue_items SET observed_ids=?,closed_ids=?,phase=? WHERE batch_id=?');
-  const setAuto = db.prepare('UPDATE worklist_settings SET auto_enqueue=? WHERE id=1');
-  let captureAvailable = false;
+  let captureAvailable = false, claimObservationReliable=false;
   let restoringSince = null;
   let recorderWindows = new Map();
   let reading;
@@ -343,7 +342,7 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
             messages.recorderErrors(gameId,row?.errors);
             spin.observe(gameId,row,(id,b)=>windowEvidence(gameId,id,b,true),id=>{
               const parent=reservation.get(id);
-              if (parent?.phase==='removed') return;
+              if (parent?.phase==='removed' || deviceQueue && !deviceQueue.mine(gameId)) return;
               const slot=parent && slots.all(parent.batch_id).find(s=>s.window_id===id);
               if (!slot || slot.successor || slot.returned_to || slot.pending || slot.carried+slot.confirmed>=slot.goal) return;
               const child=newId();
@@ -389,6 +388,7 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
         archives = published;
         recorderWindows = nextRecorderWindows;
         captureAvailable = true;
+        claimObservationReliable=reliable;
         restoringSince = null;
         if (waves && reliable) transaction(db,refillInterrupted);
       } catch (error) {
@@ -454,17 +454,12 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
     const blocked = listed.filter(row=>row.phase==='unmet' || row.phase==='failed');
     const held = new Set(db.prepare("SELECT DISTINCT game_id FROM spin_runs WHERE (pending IS NOT NULL AND failure_reason='awaiting_reconciliation') OR failure_reason IN ('reward_unsettled','settlement_mismatch')").all().map(r=>r.game_id));
     const paused=recoveryPilot(merchantMode())?.shared;
-    const availableGame = row=>(!waves.restricted || scope.original.has(row.batch_id) && !open.has(row.game_id)) && !(paused && row.game_id.startsWith('tes-')) && !held.has(row.game_id) && (!open.has(row.game_id) || row.family && active.some(a=>(a.family || a.batch_id)===row.family)) &&
+    const availableGame = row=>!deviceQueue?.foreign(row.game_id) && !(paused && row.game_id.startsWith('tes-')) && !held.has(row.game_id) && (!open.has(row.game_id) || row.family && active.some(a=>(a.family || a.batch_id)===row.family)) &&
       (row.phase!=='pending' || proofParents.all(row.batch_id).every(s=>settlementStillVerified(archivedSettlement.get(s.source_id))));
     // 同失败次数沿用原队列的优先级和 FIFO。待结局、商户断线及已开窗口都继续参与准入检查。
     // 用户明确指定同款多窗时，手工优先重试只恢复正在执行的同批窗位。
-    const resuming=r=>!waves.restricted && r.priority && (open.has(r.game_id) || r.resume_group && r.fifo===0) ? 1 : 0;
-    const order=(a,b)=>{
-      const reserveA=!!scope.isStandby?.(a.batch_id),reserveB=!!scope.isStandby?.(b.batch_id);
-      return Number(!!scope.resumeFirst?.(b.batch_id))-Number(!!scope.resumeFirst?.(a.batch_id)) ||
-        resuming(b)-resuming(a) || Number(reserveA)-Number(reserveB) ||
-        (reserveA ? scope.historyFailures(a.game_id)-scope.historyFailures(b.game_id) : scope.failures(a.game_id)-scope.failures(b.game_id));
-    };
+    const resuming=r=>r.priority && (open.has(r.game_id) || r.resume_group && r.fifo===0) ? 1 : 0;
+    const order=(a,b)=>resuming(b)-resuming(a) || scope.failures(a.game_id)-scope.failures(b.game_id);
     const ordered=[...pending].sort(order);
     const next = ordered.find(availableGame);
     const occupied = [...open.values()].reduce((count,windows)=>count+windows.size,0);
@@ -604,7 +599,7 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
     }
     const config = settings.get();
     const resumeGroups=recovery.preview(archives);
-    const result = {games, recentWindowResults:recentClosed.all().map(windowResult), maxWindows:config.max_windows,loadConcurrency:config.load_concurrency,spinWalletStart:epoch.wallet_rowid, spinTarget:config.spin_target,spinMode:config.spin_mode, watchdog:watchdog.get(), captureAvailable, resume:resumeGroups[0] || null,resumeGroups, queue:{autoEnqueue:!!config.auto_enqueue,
+    const result = {games, recentWindowResults:recentClosed.all().map(windowResult), maxWindows:config.max_windows,loadConcurrency:config.load_concurrency,spinWalletStart:epoch.wallet_rowid, spinTarget:config.spin_target,spinMode:config.spin_mode, watchdog:watchdog.get(), captureAvailable, resume:resumeGroups[0] || null,resumeGroups, queue:{autoEnqueue:false,
       verification:checks.filter(v=>!v.queue_dismissed && !workload.has(v.game_id) && verifications.get(v.game_id).status!=='passed')
         .map(v=>({gameId:v.game_id,scope:v.scope,...verifications.get(v.game_id)})),
       active:active.map(view), current:view(active.at(-1)),next:view(next),blocked:blocked.map(view),pending:pending.map(view)}};
@@ -617,7 +612,7 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
     return result;
   }
 
-  function apply(input, tab) {
+  function apply(input, tab, enqueueBatch) {
     switch (input.action) {
       case 'resumeInterrupted':
         if (!validId(input.group)) throw problem(400,'续抓组编号无效。');
@@ -670,7 +665,7 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
         return;
       case 'auto':
         if (typeof input.enabled !== 'boolean') throw problem(400, '自动入队设置无效。');
-        setAuto.run(Number(input.enabled));
+        if (input.enabled) throw problem(409,'选中游戏后请点击“加入队列”。');
         return;
       case 'supplement': {
         if (!ids.has(input.gameId)) throw problem(404,'游戏未列入 FP 目录。');
@@ -687,8 +682,9 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
         if (!ids.has(input.gameId)) throw problem(404, '游戏未列入 FP 目录。');
         if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) throw problem(400, '每批窗口数必须为正整数。');
         if (input.automatic !== undefined && typeof input.automatic !== 'boolean') throw problem(400, '入队方式无效。');
-        if (input.automatic && !settings.get().auto_enqueue || pendingGame.get(input.gameId)) return;
-        insert.run(newId(), input.gameId, input.quantity,settings.get().spin_target,settings.get().spin_mode);
+        if (input.automatic || pendingGame.get(input.gameId)) return;
+        if (enqueueBatch && byId.get(enqueueBatch)) return;
+        insert.run(enqueueBatch || newId(), input.gameId, input.quantity,settings.get().spin_target,settings.get().spin_mode);
         return;
       case 'removeVerification':
         if (!ids.has(input.gameId) || !(input.scope==='manual' || validId(input.scope)) ||
@@ -793,10 +789,10 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
       throw Object.assign(problem(503,'暂时无法确认录制工作台的已开窗口。批次仍在队列，请在录制器恢复后重试。'),
         {code:'unavailable',retryable:true});
     const {next,occupied,availableGame,scope} = queueState();
-    if (row.phase !== 'pending' || !availableGame(row) || ((waves.restricted || !row.resume_group) && next?.batch_id !== input.id))
+    if (row.phase !== 'pending' || !availableGame(row) || (!row.resume_group && next?.batch_id !== input.id))
       throw problem(409,'下一款可打开的队列游戏已变化，请刷新。');
     // 限制单条启动消息的体积；后续轮询继续领取同一 FIFO 位置的余量。
-    const count = Math.min(row.quantity,settings.get().max_windows-occupied,waves.restricted ? 1 : 64);
+    const count = Math.min(row.quantity,settings.get().max_windows-occupied,64);
     if (count<1) throw Object.assign(problem(409,'当前窗位已满，释放窗位后继续。'),{code:'capacity'});
     const prepared = slots.all(row.batch_id);
     if (prepared.length && prepared.length!==row.quantity) throw problem(409,'已登记的窗位与本批数量不一致。');
@@ -818,11 +814,12 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
   function refillInterrupted() {
     const {occupied,blocked,next,pending,availableGame,scope,order}=queueState();
     if (occupied>=settings.get().max_windows) return;
-    const queuedGames=new Set(pending.filter(r=>!waves.restricted || scope.original.has(r.batch_id)).map(r=>r.game_id));
+    const queuedGames=new Set(pending.map(r=>r.game_id));
     const eligible=blocked.filter(r=>availableGame(r) && !queuedGames.has(r.game_id) &&
       r.quantity===1 && r.sequence>counters.get().queue_sequence);
     eligible.sort((a,b)=>order(a,b) || a.sequence-b.sequence);
     for (const r of eligible) {
+      if (deviceQueue && !deviceQueue.mine(r.game_id)) continue;
       if (next && order(next,r)<=0) return;
       const liveSlots=slots.all(r.batch_id).filter(s=>!s.successor && !s.returned_to);
       if (liveSlots.length!==1) continue;
@@ -848,12 +845,30 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
     }
   }
 
+  deviceQueue?.onRestore((input,id)=>transaction(db,()=>apply(input,'',id)));
   return {
+    refreshClaimObservation:()=>now()-sampledConditionsAt>3500 || !captureAvailable ? updateCapture() : undefined,
+    batchGame:id=>byId.get(id)?.game_id,
+    claimDemand() {
+      if (!captureAvailable || !claimObservationReliable || now()-sampledConditionsAt>20000) return null;
+      const demand=new Map(queue.all().map(r=>[r.game_id,0]));
+      for (const row of db.prepare("SELECT DISTINCT game_id FROM spin_runs WHERE closed=0 OR pending IS NOT NULL OR (batch_id IS NOT NULL AND archived=0) OR failure_reason IN ('reward_unsettled','settlement_mismatch')").all()) demand.set(row.game_id,0);
+      for (const r of allStatuses.all()) {
+        const n=JSON.parse(r.mounted_ids || '[]').length;
+        if (n || r.recording_count) demand.set(r.game_id,n);
+      }
+      return demand;
+    },
     gameMessages:args=>messages.read(args),
     changeGameMessage:args=>transaction(db,()=>messages.change(args)),
     recordWindowIssue:messages.recordWindowIssue,
     getLimit:()=>settings.get().max_windows,
     getLoadConcurrency:()=>settings.get().load_concurrency,
+    overview(){
+      const phases=db.prepare('SELECT phase,count(*) AS count FROM queue_items GROUP BY phase').all();
+      const settlement=db.prepare("SELECT count(*) AS count FROM spin_runs WHERE closed=0 AND pending IS NOT NULL AND pending<>''").get();
+      return {phases:Object.fromEntries(phases.map(row=>[row.phase,row.count])), pendingSettlement:settlement.count};
+    },
     async syncConditions(id,force=false,afterPending=false) {
       const r=reservation.get(id);
       // 结束奖励等待必须读到命令到达之后的快照，不能复用更早发起的轮询。
@@ -874,12 +889,28 @@ export function createWorklist(gameIds, {stateDir, captureReader, signingWindows
     async read(tab) { await updateCapture(); return snapshot(tab); },
     async change(input, tab) {
       await updateCapture();
-      return transaction(db, () => {
+      const perform=()=>transaction(db, () => {
         const batches = apply(input,tab);
         const result = snapshot(tab,input.action === 'next' ? input.id : null);
         if (input.action==='resumeInterrupted') result.resumeBatches = batches;
         return result;
       });
+      if (!deviceQueue?.enabled()) return perform();
+      if (input.action==='enqueue') {
+        if (!ids.has(input.gameId) || !Number.isSafeInteger(input.quantity) || input.quantity<1 ||
+            (input.automatic!==undefined && typeof input.automatic!=='boolean') ||
+            input.automatic===true) return perform();
+        await deviceQueue.enqueue(input);
+        return snapshot(tab);
+      }
+      let target=[];
+      if (input.action==='supplement' && ids.has(input.gameId)) target=[input.gameId];
+      if (['retry','next'].includes(input.action) && validId(input.id)) {
+        const row=byId.get(input.id);
+        if (row) target=[row.game_id];
+      }
+      if (input.action==='resumeInterrupted') target=(recovery.preview(archives).find(g=>g.group===input.group)?.windows || []).map(w=>w.gameId);
+      return deviceQueue.run(target,perform);
     },
     closeWindow(id) {
       transaction(db, () => {

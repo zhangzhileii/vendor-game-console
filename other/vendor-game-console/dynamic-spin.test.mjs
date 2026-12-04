@@ -7,6 +7,28 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {events} from './browser-tests/panel-events.mjs';
 import {createWorklist} from './worklist.mjs';
+import {createBatchSampling} from './batch-sampling.mjs';
+
+test('持续采样实时跟随队列，移出、固定次数、已转交或已有续窗均不放行',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE queue_items(batch_id,game_id,phase,spin_mode);
+    CREATE TABLE queue_slots(batch_id,window_id,returned_to,source_id);
+    INSERT INTO queue_items VALUES(1,'A','current','dynamic');
+    INSERT INTO queue_slots VALUES(1,'w',NULL,NULL)`);
+  const eligible=createBatchSampling(db);
+  assert.equal(eligible('w','A'),true);
+  assert.equal(eligible('w','B'),false);
+  db.exec("UPDATE queue_items SET phase='removed'");
+  assert.equal(eligible('w','A'),false);
+  db.exec("UPDATE queue_items SET phase='current',spin_mode='fixed'");
+  assert.equal(eligible('w','A'),false);
+  db.exec("UPDATE queue_items SET spin_mode='dynamic'; UPDATE queue_slots SET returned_to='other'");
+  assert.equal(eligible('w','A'),false);
+  db.exec("UPDATE queue_slots SET returned_to=NULL; INSERT INTO queue_slots VALUES(1,'new',NULL,'w')");
+  assert.equal(eligible('w','A'),false);
+  assert.equal(eligible('new','A'),true);
+});
 
 const id=()=>randomBytes(16).toString('hex');
 
@@ -99,7 +121,7 @@ test('原票后继结算齐全时等待最新回包后继续，达到原上限�
   const root=(await f.read()).queue.active[0].id;
   first.menus();
   for(let i=1;i<=8;i++) first.pay(i);
-  reportModelGap(first,8); await f.read();
+  reportModelGap(first,8,{blocked:true}); await f.read();
   assert.equal(first.api('archive_gap',{batch:first.batch,entry:1,expected:8,kind:'needs_adapter'}).reason,'needs_adapter');
   first.archive();await f.read();
   const retry=(await f.work('retry',{id:root})).queue.next;
@@ -137,7 +159,7 @@ test('原票后继结算齐全时等待最新回包后继续，达到原上限�
   assert.equal(done.recentWindowResults[0].archived,true);
 });
 
-test('独立诊断票和撤回票沿用原行为，原票不跨游戏，规则、回包与钱包必须逐项匹配',async t=>{
+test('旧名单不再限制当前动态窗，规则、回包与钱包必须逐项匹配',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'fp-sample-proof-'));
   const f=fixture(t,dir),[w]=await f.start(12);
   t.after(()=>rmSync(dir,{force:true,recursive:true}));
@@ -151,7 +173,7 @@ test('独立诊断票和撤回票沿用原行为，原票不跨游戏，规则�
     [[{gameId:'tes-2',tasks:[task]}],{}],
     [[{gameId:game,tasks:[task]}],{[game]:root}],
   ]) {
-    batchPolicy(dir,scope,removed);assert.equal(w.api('read').decision.action,'needs_adapter');
+    batchPolicy(dir,scope,removed);assert.equal(w.api('read').decision.action,'collect_samples');
   }
   batchPolicy(dir,[{gameId:game,tasks:[task]}]);
   assert.equal(w.api('read').decision.action,'collect_samples');

@@ -23,7 +23,7 @@ class PollTests(unittest.TestCase):
                 CREATE TABLE queue_items(batch_id TEXT,game_id TEXT,family TEXT,phase TEXT);
                 CREATE TABLE queue_slots(batch_id TEXT,window_id TEXT,source_id TEXT,returned_to TEXT);
                 INSERT INTO queue_items VALUES ('a1','a',NULL,'current'),('a2','a',NULL,'current'),
-                    ('a3','a',NULL,'current'),('a-return','a',NULL,'failed'),('a-x','a','a1','removed'),
+                    ('a3','a',NULL,'pending'),('a-return','a','a1','failed'),('a-x','a','a1','removed'),
                     ('b1','b',NULL,'current'),('c1','c',NULL,'failed');
                 INSERT INTO queue_slots VALUES ('a1','w1',NULL,NULL),('a-return','wr',NULL,'w1');
             """)
@@ -60,24 +60,24 @@ class PollTests(unittest.TestCase):
         self.assertEqual(self.calls,[('a',0),('a',3),('b',0),('c',0)])
         self.assertEqual([(r['batch'],r.get('messageId')) for r in rows],[(1,5),(1,4),(2,3),(None,None)])
         multi = rows[0]
-        self.assertEqual((multi['batches'],multi['matchingSources'],multi['totalSources']),([1,2],2,4))
-        self.assertEqual([s['batches'] for s in multi['sources']],[[1],[2]])
+        self.assertEqual((multi['batches'],multi['matchingSources'],multi['totalSources']),([1,2,None],3,4))
+        self.assertEqual([s['batches'] for s in multi['sources']],[[1],[2],[None]])
         self.assertEqual(multi['source']['ticketId'],'a-return')
         self.assertEqual(rows[-1],dict(batch=None,game='c',outstanding=0))
 
-    def test_before_first_window_reads_only_roster_sources(self):
+    def test_before_first_window_reads_current_queue_outside_old_roster(self):
         self.waves = []
         rows = list(poller.poll(self.state,self.get))
         self.assertEqual([r.get('messageId') for r in rows],[3,5,4,None])
         self.assertTrue(all(r['batch'] is None for r in rows))
-        self.assertEqual(rows[1]['matchingSources'],2)
+        self.assertEqual(rows[1]['matchingSources'],3)
 
-    def test_without_roster_unassigned_sources_are_visible_without_false_batch(self):
+    def test_removed_sources_stay_excluded_without_roster(self):
         (self.state / '自动开窗批次.json').unlink()
         rows = list(poller.poll(self.state,self.get))
         multi = next(r for r in rows if r.get('messageId')==5)
         self.assertEqual(multi['batches'],[1,2,None])
-        self.assertEqual([s['batches'] for s in multi['sources']],[[1],[2],[None],[None]])
+        self.assertEqual([s['batches'] for s in multi['sources']],[[1],[2],[None]])
         self.assertEqual(len([r for r in rows if r.get('messageId')==5]),1)
 
 

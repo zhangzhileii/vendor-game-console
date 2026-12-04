@@ -6,7 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {createWorklist} from './worklist.mjs';
 
-test('值守仅领原票，失败少者先开，同款一窗，按开窗次序跨重启保留批次',async t=>{
+test('值守按当前队列领取，失败少者先开，保留容量限制，按开窗次序跨重启保留批次',async t=>{
   const ids=['tes-1','tes-2','tes-3','tes-4','tes-5'], stateDir=mkdtempSync(join(tmpdir(),'fp-waves-'));
   let live=[];
   const open=()=>createWorklist(ids,{stateDir,walletClosed:()=>true,captureReader:async()=>live});
@@ -16,7 +16,7 @@ test('值守仅领原票，失败少者先开，同款一窗，按开窗次序�
   await cmd('spinTarget',{target:10});
   const rows=[];
   for(const gameId of ids) {
-    const r=await cmd('enqueue',{gameId,quantity:gameId===ids[2]?2:1});
+    const r=await cmd('enqueue',{gameId,quantity:1});
     rows.push(r.queue.pending.find(b=>b.gameId===gameId));
   }
   const old=(await cmd('next',{id:rows[0].id})).claimed.windowIds[0];
@@ -47,10 +47,10 @@ test('值守仅领原票，失败少者先开，同款一窗，按开窗次序�
   state=await cmd('next',{id:rows[3].id});
   assert.deepEqual(state.queue.collectionWaves.map(w=>w.members.map(m=>m.gameId)),[[ids[0],ids[2]],[ids[3]]]);
   assert.deepEqual(state.queue.collectionWaves.map(w=>w.capacity),[2,3]);
-  assert.equal(state.queue.next.gameId,ids[1]);
+  assert.equal(state.queue.next.gameId,ids[4]);
 });
 
-test('原票优先，空位按候补的历史失败次数补齐，仅领取已登记队列票',async t=>{
+test('忽略旧名单、候补和损坏的配置，按当前队列及失败次数领取',async t=>{
   const stateDir=mkdtempSync(join(tmpdir(),'fp-wave-reserve-'));
   const ids=['tes-1','tes-2','tes-3','tes-4'];
   const open=()=>createWorklist(ids,{stateDir,captureReader:async()=>[]});
@@ -75,15 +75,13 @@ test('原票优先，空位按候补的历史失败次数补齐，仅领取已�
   seed.prepare("INSERT INTO queue_slots(batch_id,position,window_id,goal,carried,launch_issue) VALUES(?,0,?,10,0,'历史失败')").run(old,win);
   seed.close();
   work=open();
-  assert.equal((await work.read('tab')).queue.next.id,tickets[3]);
-  const config=join(stateDir,'自动开窗批次.json');
-  writeFileSync(config,JSON.stringify({名单:'批次/原票.json'}));
-  assert.equal((await cmd('next',{id:tickets[3]})).queue.next,null);
-  writeFileSync(config,JSON.stringify({名单:'批次/原票.json',候补名单:'批次/候补.json'}));
   assert.equal((await work.read('tab')).queue.next.id,tickets[1]);
-  await assert.rejects(cmd('next',{id:tickets[2]}));
-  await cmd('next',{id:tickets[1]});
-  await assert.rejects(cmd('next',{id:tickets[0]}));
+  work.dispose();
+  writeFileSync(join(stateDir,'自动开窗批次.json'),'{broken');
+  work=open();
+  assert.equal((await cmd('next',{id:tickets[1]})).queue.next.id,tickets[2]);
+  await cmd('next',{id:tickets[2]});
+  await assert.rejects(cmd('next',{id:tickets[3]}),{code:'capacity'});
 });
 
 test('同一断点只为可核对的中断签一张续票，未结回合继续等待',async t=>{

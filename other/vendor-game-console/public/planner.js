@@ -815,6 +815,10 @@ window.createGamePlanner = function (workspace) {
         if (newBudget && !batch.opening) button.textContent = book.spinTarget > 0 ? '重新采集（最多 ' + book.spinTarget + ' 次）' : manual ? '手动补录（0 次自动 Spin）' : '请先设置新窗上限';
         button.type = 'button';
         button.disabled = ['awaiting_reconciliation','reward_unsettled','settlement_mismatch'].includes(batch.issueKind) || !!batch.opening || newBudget && !book.spinTarget && !manual;
+        if (['awaiting_reconciliation','reward_unsettled','settlement_mismatch'].includes(batch.issueKind)) {
+          button.textContent = batch.issueKind === 'reward_unsettled' ? '待奖励结清' : '待对账后重试';
+          button.title = batch.failureDetail || '上一窗尚未核实结算，暂不开新窗，避免重复扣注。';
+        }
         button.setAttribute('aria-label', button.textContent + ' ' + batchTitle(batch));
         button.addEventListener('click', function () {
           button.disabled = true;

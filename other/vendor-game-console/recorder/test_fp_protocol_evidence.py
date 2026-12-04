@@ -13,6 +13,34 @@ from capture_round_audit import fixed_line_coverage
 import capture_runtime
 
 
+class ConquestFreeTests(unittest.TestCase):
+    def test_ganesha_position_version_and_conflict(self):
+        from pg_capture import _ganesha_positions
+        source = dict(sha256='6cf2de575bc946e6e96095d7347c89633174aab52aca1067f377285e41926f68')
+        types = dict(GaneshaFortuneRespin=dict(fields=dict(espt=dict(
+            id=2, type='PositionTransformation', keyType='int32'))))
+        _ganesha_positions(75, types, dict(sha256='0'*64))
+        _ganesha_positions(76, types, source)
+        self.assertNotIn('PositionTransformation', types)
+        _ganesha_positions(75, types, source)
+        fields = types['PositionTransformation']['fields']
+        self.assertEqual([fields[k]['id'] for k in ('op','np')], [1,2])
+        fields['op']['id'] = 9
+        with self.assertRaises(ValueError):
+            _ganesha_positions(75, types, source)
+
+    def test_transition_and_invalid_values(self):
+        from offline_samples import _conquest_free
+        # 击败后当前生命值可短暂为负，同时返回下一只的初始生命值。
+        fs = dict(s=8, ts=14, aw=2.4, lwa=0, wa=.2, nosa=0, m=2, nm=4,
+                  w=dict(mhp=6, hp=-1, hpc=-4), war=dict(mhp=8, hp=8, hpc=0))
+        self.assertEqual(_conquest_free(fs), fs)
+        for change in (dict(war=None), dict(s=15), dict(extra=1),
+                       dict(w=dict(mhp=6, hp=9, hpc=0)), dict(war=dict(hp=1))):
+            with self.assertRaises(ValueError):
+                _conquest_free({**fs, **change})
+
+
 class MonkeyCascadeTests(unittest.TestCase):
     def test_free_spin_resets_only_its_own_cascade(self):
         from pg_player_selection import check_monkey_cascade as check

@@ -102,8 +102,12 @@ def worker():
         except EOFError:
             return
         try:
-            report = live._check(*job[:5], stamp, force=job[5] if len(job)>5 else True)
-            report["recheck_source_revision"] = stamp
+            if job[0] == 'settlement':
+                from fp_spin_settlement import settled_checkpoint
+                report = settled_checkpoint(*job[1:])
+            else:
+                report = live._check(*job[:5], stamp, force=job[5] if len(job)>5 else True)
+                report["recheck_source_revision"] = stamp
             answer = True, report
         except Exception as exc:
             answer = False, "固定版本复验失败："+type(exc).__name__

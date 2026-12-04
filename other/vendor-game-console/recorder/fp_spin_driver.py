@@ -18,7 +18,7 @@ from fp_early_panels import EarlyPanels, Opened, ReturnAttempts, settled
 from fp_frame_input import HIT_POINT, click_in_game
 from fp_paid_reward import GAME_ROUTES, advance as advance_bonus
 from fp_reward_continuation import continue_reward
-from fp_spin_settlement import settled_checkpoint
+import fp_live_revision
 from fp_turbo import SPEED_PANEL, TurboSetup
 import fp_window_actions as actions
 from fp_recovery_prompt import observe_progress
@@ -881,10 +881,11 @@ class SpinDriver:
             return False
         count = max(1, wallet_rounds-run['confirmed'])
         identity = dict(game_id=card['gameId'],window_id=card['id'],batch_id=card['batch'])
-        scope = (card['batch'],card['token'],entry,count,traffic.last_sid,traffic.spins)
+        stamp = fp_live_revision.published()
+        scope = (card['batch'],card['token'],entry,count,traffic.last_sid,traffic.spins,stamp)
         if scope!=state.settlement_scope or state.settlement_proof is None:
             state.settlement_scope = scope
-            state.settlement_proof = await asyncio.to_thread(settled_checkpoint,cap.folder,identity,entry,count)
+            state.settlement_proof = await asyncio.to_thread(fp_live_revision.settlement_check,cap.folder,identity,entry,count,stamp)
         proof = state.settlement_proof
         if proof and proof.get('paidTail'):
             if (run.get('reason') != 'game_stalled' or run.get('pendingAttempt')
@@ -892,12 +893,14 @@ class SpinDriver:
                 return False
             # 不缓存缺响应的末笔，迟到响应或新导航必须重新核对。
             state.settlement_proof = None
-        if not proof or proof['terminalSid']!=traffic.last_sid:
+        if not proof or proof['terminalSid']!=traffic.last_sid or fp_live_revision.published()!=stamp:
             return False
         async with self.input_lock(frame):
             if (not self.pg_traffic.get(frame) is traffic or frame.is_detached() or not cap.accepting or
                     cap.protocol.navigation!=entry or traffic.round_open or traffic.pending or traffic.initializing or
                     traffic.bonus_pending or (traffic.last_sid,traffic.spins)!=scope[-2:] or not await self.current(card)):
+                return False
+            if fp_live_revision.published()!=stamp:
                 return False
             resumed = await self.call(card,'recover_settled',batch=card['batch'],expected=run['confirmed'],
                                       attempt=run.get('pendingAttempt'),proof=proof)

@@ -63,6 +63,20 @@ def _explicit_match(wire, history):
     return _same(wire, history)
 
 
+def _ganesha_positions(gid, types, source):
+    # 此版脚本引用位置变化但没有登记子消息。按同局前一步 es 与当前 esb 核对推导结果。
+    if str(gid) != "75" or source["sha256"] != "6cf2de575bc946e6e96095d7347c89633174aab52aca1067f377285e41926f68":
+        return
+    ref = types.get("GaneshaFortuneRespin", {}).get("fields", {}).get("espt")
+    fields = {"op": {"id": 1, "type": "int32", "rule": "repeated"},
+              "np": {"id": 2, "type": "int32", "rule": "repeated"}}
+    if ref != {"id": 2, "type": "PositionTransformation", "keyType": "int32"}:
+        raise ValueError("福运象财神位置变化引用与已核对版本不符")
+    if types.setdefault("PositionTransformation", {"fields": fields}) != {"fields": fields}:
+        raise ValueError("福运象财神位置变化声明冲突")
+    source["observed_fields"] = {"PositionTransformation.op": 1, "PositionTransformation.np": 2}
+
+
 def capture_codec(directory, manifest, gid, version, forms):
     """录制器和转换器使用同一客户端字段声明、请求传输和钱包类型。"""
     from pg_codec import Codec
@@ -71,6 +85,7 @@ def capture_codec(directory, manifest, gid, version, forms):
     if len(forms) != 1:
         raise ValueError("同一版本抓取包含不一致的请求传输类型")
     types, source = load_types(directory, manifest)
+    _ganesha_positions(gid, types, source)
     # 仅这版美猴王的同款原包证实 117 随每段连消从 1 递增。
     # 单列推导字段，不混入原脚本声明，也不据此推断新增局的开奖方式。
     if (str(gid) == "107" and source["sha256"] ==

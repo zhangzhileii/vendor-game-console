@@ -14,6 +14,18 @@ from fp_snapshot_workers import SnapshotWorkers
 
 
 class SnapshotCases(unittest.TestCase):
+    def test_settlement_rejects_release_change(self):
+        with patch.object(live, 'needs_pinned_check', return_value=True), patch.object(
+                live, '_published_group') as group, patch.object(live, 'published') as stamp:
+            group.return_value.run.return_value = {'row': 17}
+            stamp.return_value = 'old'
+            self.assertEqual(live.settlement_check('f', {}, 1, 1, 'old'), {'row': 17})
+            stamp.side_effect = ['old', 'new']
+            self.assertIsNone(live.settlement_check('f', {}, 1, 1, 'old'))
+            stamp.side_effect = None
+            group.return_value.run.side_effect = TimeoutError()
+            self.assertIsNone(live.settlement_check('f', {}, 1, 1, 'old'))
+
     def setUp(self):
         self.tmp=TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

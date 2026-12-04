@@ -879,7 +879,7 @@ def compile_rules(rows, directory, manifest, bundle, *, native=False, rule_mater
             detail = ""
             if game == "the-queens-banquet":
                 output["partial_rule"]="已按抽取值重建同步列、底轴、变框和连消。普通连消结束按最终 Scatter 数量计算免费次数，逐步按本次 GameInfo 核对奖级。免费局内再触发和独立新局试玩待验。"
-            if game in ("wild-fireworks", "win-win-fish-prawn-crab", "shark-bounty", "fortune-snake", "incan-wonders", "the-queens-banquet") and checked and not output.get("preflight_gaps"):
+            if game in ("wild-fireworks", "win-win-fish-prawn-crab", "shark-bounty", "fortune-snake", "incan-wonders", "the-queens-banquet", "emoji-riches") and checked and not output.get("preflight_gaps"):
                 output["failure_code"] = "verified_payout_missing_generator"
                 # 步数已在 verified_steps 和逐步报告中保存。保留稳定的缺口描述，
                 # 避免同版同窗每增加一局就生成一条内容相同的待修消息。

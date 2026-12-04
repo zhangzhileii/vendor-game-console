@@ -91,6 +91,27 @@ def _envelope(row):
     return doc["dt"]
 
 
+def _conquest_free(value):
+    # 只识别宝藏征途 v2 实际出现的免费局结构。保留生命值变化的正负号。
+    if not isinstance(value, dict) or set(value) != set("s aw lwa w war wa nosa m nm ts".split()):
+        raise ValueError
+    for key in ("w", "war"):
+        hp = value[key]
+        if hp is None:
+            continue
+        if (not isinstance(hp, dict) or set(hp) != {"mhp", "hp", "hpc"}
+                or any(type(n) is not int for n in hp.values())
+                or hp["mhp"] <= 0 or hp["hp"] > hp["mhp"]
+                or hp["hp"] < 0 and (key != "w" or value["war"] is None or hp["hpc"] >= 0)):
+            raise ValueError
+    if any(not _num(value[k]) for k in ("aw", "lwa", "wa")) or any(
+            type(value[k]) is not int or value[k] < 0 for k in ("s", "ts", "nosa", "m", "nm")):
+        raise ValueError
+    if value["s"] > value["ts"]:
+        raise ValueError
+    return value
+
+
 def _spin(si, *, opening=False, game=None):
     if not isinstance(si, dict) or not all(_num(si.get(k)) for k in
             ("st", "nst", "cs", "ml", "tb", "tw", "blb", "bl", "blab")):
@@ -130,7 +151,9 @@ def _spin(si, *, opening=False, game=None):
                     continue
                 raise ValueError
             try:
-                if key == "rs" and isinstance(val,dict) and "cf" in val and (si["st"],si["nst"]) in ((1,43),(43,1)):
+                if game == ("gem-saviour-conquest", "v2") and key == "fs" and val is not None:
+                    result[key] = _conquest_free(val)
+                elif key == "rs" and isinstance(val,dict) and "cf" in val and (si["st"],si["nst"]) in ((1,43),(43,1)):
                     result[key] = _state43_result(val,si["st"]==1)
                 else:
                     result[key] = _numbers(val, keys=TREE_KEYS | declared)
@@ -188,13 +211,15 @@ def _gameinfo(dt, game=None):
         if key in dt:
             try:
                 names = {"bw", "mw", "mgw", "smgw", "bf", "t", "bms", "is", "bm", "option1", "option2", "option3"}
-                if key == 'gcs' and game in (('dead-mans-riches','v2'),('fortune-snake','v2')) and isinstance(dt[key],dict) and 'ab' in dt[key]:
+                if key == 'gcs' and isinstance(dt[key],dict) and 'ab' in dt[key] and game and game[1]=='v2':
                     ante = dt[key]['ab']
-                    factors = [1.5] if game[0]=='fortune-snake' else [1.25,10.0]
                     if (not isinstance(ante,dict) or set(ante)!={'t','bms','is','bm'} or ante['is'] is not True or
                             not _num(ante['t']) or ante['t']!=0 or type(ante['bm']) is not int or ante['bm']!=0 or
-                            ante['bms']!=factors):
+                            not isinstance(ante['bms'],list) or not 0<len(ante['bms'])<=16 or
+                            any(not _num(v) or not 1<=v<=1000 for v in ante['bms']) or
+                            ante['bms']!=sorted(set(ante['bms']))):
                         raise ValueError
+                    # 只恢复原版声明的额外投注档位，实际启用和计奖仍按本款回合核验。
                     names.add('ab')
                 info[key] = _numbers(dt[key], keys=names)
             except ValueError as exc:

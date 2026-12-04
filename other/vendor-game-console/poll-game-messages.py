@@ -10,20 +10,18 @@ import urllib.request
 
 def poll(state, get):
     waves = get('/api/worklist')['queue']['collectionWaves']
-    config = state / '自动开窗批次.json'
-    restricted = config.exists()
-    roots = {}
-    if restricted:
-        options = json.loads(config.read_bytes())
-        roster = json.loads((state / options['名单']).read_bytes())['items']
-        if options.get('候补名单'):
-            roster += json.loads((state / options['候补名单']).read_bytes())['items']
-        roots = {(item['game_id'], item['originalWindowTask']): None for item in roster}
+    # 只按当前队列及其任务家族轮询，尚未开过窗的任务也要检查。
+    db = sqlite3.connect((state / 'worklist.sqlite').as_uri() + '?mode=ro', uri=True)
+    try:
+        roots = {(game, root): None for game, root in db.execute(
+            "SELECT game_id,coalesce(family,batch_id) FROM queue_items WHERE phase IN ('current','pending','failed','unmet') ORDER BY rowid")}
+    finally:
+        db.close()
     order = {}
     for wave in waves:
         for member in wave['members']:
             root = (member['gameId'], member['originalId'])
-            if not restricted or root in roots:
+            if root in roots:
                 roots[root] = wave['id']
                 order.setdefault((wave['id'], root[0]), len(order))
     for (game, _), batch in roots.items():
@@ -61,13 +59,8 @@ def poll(state, get):
                 for source in msg['sources']:
                     ids = [source.get('ticketId'), *(source.get('conversionFamilyIds') or [])]
                     batches = set().union(*(tickets[game].get(ticket, ()) for ticket in ids))
-                    if not batches and restricted:
-                        continue
                     if not batches:
-                        batches.add(None)
-                        if None not in batch_order:
-                            batch_order.append(None)
-                            order.setdefault((None, game), len(order))
+                        continue
                     included.update(batches)
                     sources.append(dict(source, batches=[b for b in batch_order if b in batches]))
                 if not sources:
