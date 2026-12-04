@@ -176,7 +176,7 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
       if (req.method==='GET') {
         if (!cookie) res.setHeader('Set-Cookie','fp_workspace='+mint()+'; Path=/; HttpOnly; SameSite=Strict');
         const canRestore=!!(snapshot?.online && profile?.name && await machineAccount?.matches(profile.id));
-        return json(res,200,{ready:!!snapshot?.online,signedIn,canRestore});
+        return json(res,200,{ready:!!snapshot?.online,signedIn,canRestore,...(snapshot?.online?{}:{issue:snapshot?.loginIssue || '设备账号协同尚未接通，请核对本机的 GTT 中继配置。'})});
       }
       if (req.method!=='POST') throw problem(405,'请求方式无效。');
       if (!cookie || req.headers.origin!==origin) throw problem(403,'请从本机工作台输入设备账号。');

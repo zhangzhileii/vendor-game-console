@@ -1,4 +1,4 @@
-import { randomUUID, createHmac } from 'node:crypto';
+import { randomUUID, createHash, createHmac } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { slots, paths } from './catalog.mjs';
 
@@ -12,6 +12,7 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
   const run=randomUUID(), stop=new AbortController();
   let info={slot:'',rev:0,slots:slots.map(s=>({...s,status:'unknown'}))}, seen=0, issue='正在连接固定中继', changing=false;
   const claims=new Map();
+  let loginIssue='正在连接 GTT 中继，请稍候。';
   let cursor=0,protocol=0,newestState=0,requestCount=0;
   const online=()=>seen>0 && Date.now()-seen<30000;
   const ready=()=>online() && (protocol===1 || protocol===2 && !!info.profile?.name) && !changing && info.slots.some(s=>s.id===info.slot && s.status==='mine');
@@ -69,7 +70,11 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
         if (!stop.signal.aborted)
           for (const job of jobs) deliver(job).catch(()=>{issue='回执送达未确认，请核对原订单。';});
       } catch(e) {
-        seen=0; issue=(e.statusCode?e.message:'固定中继不可达')+'，正在自动重连。';
+        seen=0;
+        loginIssue=e.message==='设备未登记' ? 'GTT 尚未登记本机。请管理员将本机设备摘要追加到 GTT 中继的 devices 列表，并重新加载中继。设备摘要：'+createHash('sha256').update(key).digest('hex')
+          : e.statusCode===409 ? 'GTT 返回设备冲突，请核对是否有另一台工作台使用了同一设备身份。'
+          : '本机尚未与 GTT 完成连接，请检查中继地址、网络及中继服务。';
+        issue=(e.statusCode?e.message:'固定中继不可达')+'，正在自动重连。';
         await delay(Math.min(30000,500*2**Math.min(6,failures++))+Math.random()*250,null,{signal:stop.signal}).catch(()=>{});
       }
     }
@@ -81,7 +86,7 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
     read:()=>({...info,online:online(),issue,origin}),
     async saveProfile(name,profileRev) { await sync('profile',{name,profileRev}); },
     coordination:{
-      snapshot:()=>({protocol,online:online() && protocol===2,profile:info.profile,migration:info.migration,retired:info.retired || [],owners:info.owners || [],claims}),
+      snapshot:()=>({loginIssue:online() ? (protocol===2?'':'GTT 已连接，但中继未提供 v2 设备账号接口，请核对中继版本。') : loginIssue,protocol,online:online() && protocol===2,profile:info.profile,migration:info.migration,retired:info.retired || [],owners:info.owners || [],claims}),
       available,
       async acknowledge(gameId){available();await sync('acknowledge',{gameId});},
       async inventory(games){available();await sync('inventory',{games});},

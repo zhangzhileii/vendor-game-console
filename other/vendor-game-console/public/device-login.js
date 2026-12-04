@@ -28,12 +28,12 @@
       if (busy) return;
       if (data.signedIn) { location.reload(); return; }
       ready=data.ready; button.disabled=!ready;
-      if (!ready) { message.textContent='等待连接 GTT，连接后会自动重试。'; setTimeout(check,2500); return; }
+      if (!ready) { delete button.dataset.ready; message.textContent=data.issue || '等待连接 GTT，连接后会自动重试。'; setTimeout(check,2500); return; }
       if (!button.dataset.ready) { message.textContent=''; button.dataset.ready='1'; }
       if (data.canRestore) submit(true);
       else if (saved && field.value===saved) { saved=''; submit(false); }
       else setTimeout(check,5000);
-    },function () { message.textContent='工作台连接中断，正在重试。'; setTimeout(check,2500); });
+    },function () { ready=false; button.disabled=true; delete button.dataset.ready; message.textContent='工作台连接中断，正在重试。'; setTimeout(check,2500); });
   }
   form.onsubmit=function (event) { event.preventDefault(); submit(); };
   check();
