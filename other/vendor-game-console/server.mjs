@@ -172,11 +172,21 @@ export function createConsole({requireDeviceAccount=true,machineAccount,catalog,
       timingSafeEqual(Buffer.from(token,'hex'),Buffer.from(signature(cookie,profile),'hex')));
     const admin=!requireDeviceAccount || (signedIn && snapshot?.online && profile?.name==='a-lei');
     const route=req.url.split('?')[0];
+    if (route==='/api/device-pair' || route==='/api/device-pair-code') {
+      if (req.method!=='POST' || !cookie || req.headers.origin!==origin) throw problem(403,'请从本机工作台操作。');
+      if (!merchants?.coordination?.pair) throw problem(503,'设备中继尚未配置。');
+      if (route==='/api/device-pair-code') {
+        if (!signedIn || !snapshot?.online || profile?.name!=='a-lei') throw problem(403,'仅已绑定的管理员可以签发配对码。');
+        return json(res,200,await merchants.coordination.pair('issue-code',{}));
+      }
+      const {code}=await bodyOf(req,512);
+      return json(res,200,await merchants.coordination.pair('pair',{code}));
+    }
     if (route==='/api/device-account') {
       if (req.method==='GET') {
         if (!cookie) res.setHeader('Set-Cookie','fp_workspace='+mint()+'; Path=/; HttpOnly; SameSite=Strict');
         const canRestore=!!(snapshot?.online && profile?.name && await machineAccount?.matches(profile.id));
-        return json(res,200,{ready:!!snapshot?.online,signedIn,canRestore,...(snapshot?.online?{}:{issue:snapshot?.loginIssue || '设备账号协同尚未接通，请核对本机的 GTT 中继配置。'})});
+        return json(res,200,{ready:!!snapshot?.online,pairingRequired:!!snapshot?.pairingRequired,signedIn,canRestore,...(snapshot?.online?{}:{issue:snapshot?.loginIssue || '设备账号协同尚未接通，请核对本机的 GTT 中继配置。'})});
       }
       if (req.method!=='POST') throw problem(405,'请求方式无效。');
       if (!cookie || req.headers.origin!==origin) throw problem(403,'请从本机工作台输入设备账号。');

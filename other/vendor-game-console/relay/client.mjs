@@ -12,6 +12,7 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
   const run=randomUUID(), stop=new AbortController();
   let info={slot:'',rev:0,slots:slots.map(s=>({...s,status:'unknown'}))}, seen=0, issue='正在连接固定中继', changing=false;
   const claims=new Map();
+  let pairingRequired=false;
   let loginIssue='正在连接 GTT 中继，请稍候。';
   let cursor=0,protocol=0,newestState=0,requestCount=0;
   const online=()=>seen>0 && Date.now()-seen<30000;
@@ -31,7 +32,10 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
     try {res=await post(action,{...data,since:cursor});}
     catch {throw Object.assign(Error('中继响应未确认，原操作已保留待核对。'),{statusCode:503,retryable:true});}
     if (!res.ok) {
-      if ([403,409,400].includes(res.status)) throw Object.assign(conflict((await res.json()).msg),{definitive:true});
+      if ([403,409,400].includes(res.status)) {
+        const error=await res.json();
+        throw Object.assign(conflict(error.msg),{definitive:true,pairingRequired:res.status===403 && error.pairingRequired===true});
+      }
       throw Object.assign(Error('中继未确认操作，正在等待重连。'),{statusCode:503,retryable:true});
     }
     const next=await res.json();
@@ -65,11 +69,12 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
     while (!stop.signal.aborted) {
       try {
         const jobs=await sync('poll',{first:!online()});
-        failures=0;
+        failures=0; pairingRequired=false;
         // 依次提交本机钱包事务，结果并发回传。超时由原订单幂等处理。
         if (!stop.signal.aborted)
           for (const job of jobs) deliver(job).catch(()=>{issue='回执送达未确认，请核对原订单。';});
       } catch(e) {
+        pairingRequired=e.pairingRequired===true;
         seen=0;
         loginIssue=e.message==='设备未登记' ? 'GTT 尚未登记本机。请管理员将本机设备摘要追加到 GTT 中继的 devices 列表，并重新加载中继。设备摘要：'+createHash('sha256').update(key).digest('hex')
           : e.statusCode===409 ? 'GTT 返回设备冲突，请核对是否有另一台工作台使用了同一设备身份。'
@@ -86,7 +91,14 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
     read:()=>({...info,online:online(),issue,origin}),
     async saveProfile(name,profileRev) { await sync('profile',{name,profileRev}); },
     coordination:{
-      snapshot:()=>({loginIssue:online() ? (protocol===2?'':'GTT 已连接，但中继未提供 v2 设备账号接口，请核对中继版本。') : loginIssue,protocol,online:online() && protocol===2,profile:info.profile,migration:info.migration,retired:info.retired || [],owners:info.owners || [],claims}),
+      async pair(action,data) {
+        const res=await post(action,data);
+        const result=await res.json();
+        if (!res.ok) throw Object.assign(Error(result.msg || '中继拒绝配对操作'),{statusCode:res.status});
+        if (action==='pair') pairingRequired=false;
+        return result;
+      },
+      snapshot:()=>({pairingRequired,loginIssue:online() ? (protocol===2?'':'GTT 已连接，但中继未提供 v2 设备账号接口，请核对中继版本。') : loginIssue,protocol,online:online() && protocol===2,profile:info.profile,migration:info.migration,retired:info.retired || [],owners:info.owners || [],claims}),
       available,
       async acknowledge(gameId){available();await sync('acknowledge',{gameId});},
       async inventory(games){available();await sync('inventory',{games});},

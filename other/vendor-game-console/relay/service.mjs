@@ -69,6 +69,9 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
     PRAGMA user_version=1; COMMIT;`);
   else if (version!==1 && version!==2) throw Error('中继数据库版本不兼容');
   if (version<2) migrateCoordination(db);
+  db.exec('CREATE TABLE IF NOT EXISTS device_pairing (digest TEXT PRIMARY KEY, issuer TEXT NOT NULL, expires INTEGER NOT NULL, device TEXT UNIQUE)');
+  const paired=d=>!!db.prepare('SELECT 1 FROM device_pairing WHERE device=?').get(d);
+  const admitted=d=>devices.includes(d) || paired(d);
   const packaged=new URL('./game-identities.json',import.meta.url);
   const catalog=JSON.parse(readFileSync(catalogFile || (existsSync(packaged)?packaged:new URL('../tes-catalog.json',import.meta.url)),'utf8')).games;
   const coordination=createCoordination(db,catalog,now);
@@ -134,7 +137,7 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
       return send(res,200,{code:1204,data:null,msg:'Invalid FP credentials'});
     const verify=path===paths[0];
     const d=verify?destination(slot,'session',b.operator_player_session):destination(slot,'player',b.player_name);
-    if (!d || !devices.includes(d) || pending.size>=512) missing();
+    if (!d || !admitted(d) || pending.size>=512) missing();
     const id=randomUUID();
     const {operator_token,secret_key,...payload}=b;
     const result=await new Promise((resolve,reject)=>{
@@ -152,13 +155,35 @@ export function createRelay({database,devices,merchants,catalogFile},{upstream=s
     if (req.method==='GET' && req.url==='/health') return send(res,200,{service:'tes-relay',version:2});
     if (req.method!=='POST') fail(404,'无此接口');
     if (paths.includes(req.url)) return callback(req.url,await body(req),res);
-    const action=/^\/device\/(poll|switch|result|sign|profile|inventory|acknowledge|game-claims\/query|game-claims\/change)$/.exec(req.url)?.[1];
+    const action=/^\/device\/(pair|issue-code|poll|switch|result|sign|profile|inventory|acknowledge|game-claims\/query|game-claims\/change)$/.exec(req.url)?.[1];
     if (!action) fail(404,'无此接口');
     const key=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'')?.[1];
     const d=key && hash(key);
-    if (!d || !devices.includes(d)) fail(403,'设备未登记');
+    if (!d) fail(403,'设备身份无效');
+    if (action==='pair') {
+      const {code}=await body(req);
+      if (typeof code!=='string' || !/^[0-9a-f]{32}$/.test(code)) fail(400,'配对码格式无效');
+      const digest=hash(code);
+      if (db.prepare('SELECT 1 FROM device_pairing WHERE digest=? AND device=?').get(digest,d))
+        return send(res,200,{paired:true});
+      if (admitted(d)) fail(409,'本机已经登记');
+      const used=db.prepare('UPDATE device_pairing SET device=? WHERE digest=? AND expires>? AND device IS NULL').run(d,digest,now());
+      if (!used.changes) fail(403,'配对码无效、已使用或已过期。');
+      return send(res,200,{paired:true});
+    }
+    if (!admitted(d)) return send(res,403,{msg:'设备未登记',pairingRequired:true});
     const b=await body(req), run=b.run;
     if (typeof run!=='string' || !/^[a-f0-9-]{36}$/.test(run)) fail(400,'设备连接标识无效');
+    if (action==='issue-code') {
+      if (!devices.includes(d) || coordination.profile(d)?.name!=='a-lei') fail(403,'仅已绑定的管理员可以签发配对码。');
+      bind(d,run,action,b);
+      const code=randomUUID().replaceAll('-',''), expires=now()+600000;
+      db.prepare('DELETE FROM device_pairing WHERE device IS NULL AND expires<=?').run(now());
+      db.prepare('INSERT INTO device_pairing(digest,issuer,expires) VALUES(?,?,?)').run(hash(code),d,expires);
+      return send(res,200,{code,expires});
+    }
+    if (action==='profile' && paired(d) && typeof b.name==='string' && b.name.normalize('NFKC').trim().toLowerCase()==='a-lei')
+      fail(403,'配对设备不可使用管理员名称。');
     bind(d,run,action,b);
     if (action==='poll') {
       flush(d);

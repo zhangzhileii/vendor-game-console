@@ -173,3 +173,28 @@ test('十台模拟电脑各十窗，独立签发、余额和重复结算均按�
     c.tes.close(id);
   }));
 });
+test('管理员签发、先配对再命名、单机消费及超时拒绝',async t=>{
+  const keys=Array.from({length:4},()=>randomBytes(32).toString('hex'));
+  const devices=keys.slice(0,2).map(k=>createHash('sha256').update(k).digest('hex'));
+  let clock=Date.now();
+  const service=createRelay({database:':memory:',devices,merchants:{}},{now:()=>clock,pollMs:5});
+  await new Promise(done=>service.listen(0,'127.0.0.1',done));
+  t.after(()=>new Promise(done=>{service.close(done);service.closeAllConnections();}));
+  const run=randomUUID(), origin='http://127.0.0.1:'+service.address().port;
+  const post=(i,action,data={})=>fetch(origin+'/device/'+action,{method:'POST',headers:{authorization:'Bearer '+keys[i]},body:JSON.stringify({run,...data})});
+  await post(0,'poll',{first:true}); await post(1,'poll',{first:true});
+  assert.equal((await post(0,'profile',{name:'a-lei',profileRev:0})).status,200);
+  assert.equal((await post(1,'issue-code')).status,403);
+  assert.equal((await post(2,'profile',{name:'new',profileRev:0})).status,403);
+  const {code}=await (await post(0,'issue-code')).json();
+  assert.equal((await post(2,'pair',{code})).status,200);
+  assert.equal((await post(2,'pair',{code})).status,200);
+  assert.equal((await post(3,'pair',{code})).status,403);
+  await post(2,'poll',{first:true});
+  assert.equal((await post(2,'profile',{name:'Ａ-ＬＥＩ',profileRev:0})).status,403);
+  assert.equal((await post(2,'profile',{name:'新电脑',profileRev:0})).status,200);
+  assert.equal((await post(2,'issue-code')).status,403);
+  const next=await (await post(0,'issue-code')).json();
+  clock=next.expires;
+  assert.equal((await post(3,'pair',{code:next.code})).status,403);
+});

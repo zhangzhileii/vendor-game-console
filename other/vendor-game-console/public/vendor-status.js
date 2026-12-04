@@ -50,8 +50,15 @@
       return device?' · '+device.name+' · '+(r.online && !stale?(device.online?'在线':'离线保留'):'待核对'):
         (r.protocol===2 && (s.status==='occupied' || s.status==='mine')?' · 待补设备名':'');
     }
+    byId('issue-pair-code').onclick=function(){
+      var btn=this; btn.disabled=true;
+      request('/api/device-pair-code','POST',{}).then(function(result){
+        byId('issued-code').textContent=result.code+'（10 分钟内有效，限一台电脑）';
+      },function(error){byId('issued-code').textContent=error.message;}).then(function(){btn.disabled=false;});
+    };
     function draw(){
       var r=merchantState && merchantState.relay;
+      byId('pair-admin').hidden=!(r && r.online && !stale && r.profile && r.profile.name==='a-lei');
       manage.hidden=!r;
       if (!r) { panel.hidden=true; return; }
       var online=r.online && !stale, enabled=online && !switching && (!r.profile || !!r.profile.name);

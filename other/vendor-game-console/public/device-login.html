@@ -2,8 +2,8 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>设备账号 · 游戏工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/device-login.js"></script></head>
 <body><main class="account-page"><form id="device-login-form" class="launch-panel">
-<h1>进入游戏工作台</h1><label for="account-name">设备账号</label>
-<input id="account-name" required maxlength="32" autocomplete="off" autofocus aria-describedby="account-hint">
-<p id="account-hint">首次绑定请输入设备账号。绑定后，本机清除浏览器数据或更换浏览器均可自动恢复。</p>
+<h1>进入游戏工作台</h1><section id="pair-step" hidden><label for="pair-code">设备配对码</label><input id="pair-code" autocomplete="off" maxlength="32" disabled><p>请向已登录的管理员 a-lei 获取一次性配对码。</p></section><section id="name-step" hidden><label for="account-name">设备账号</label>
+<input id="account-name" disabled required maxlength="32" autocomplete="off" autofocus aria-describedby="account-hint">
+<p id="account-hint">首次绑定请输入设备账号。绑定后，本机清除浏览器数据或更换浏览器均可自动恢复。</p></section>
 <button type="submit" class="primary" disabled>进入工作台</button><p id="login-message" role="status" aria-live="polite"></p>
 </form></main></body></html>
