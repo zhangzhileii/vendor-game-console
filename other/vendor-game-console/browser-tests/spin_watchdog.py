@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright, expect
 
 from automatic_spin import CLIENT
 import fp_workspace_capture
-from managed_fixture import enqueue_batch, select_spin_mode, wait_for_capture_complete, with_live_recorder
+from managed_fixture import open_capture_settings, enqueue_batch, select_spin_mode, wait_for_capture_complete, with_live_recorder
 from fp_game_library import game_rows
 from fp_workspace_browser import attach_monitor, launch_browser
 from fp_workspace_capture import attach_workspace
@@ -107,6 +107,7 @@ async def verify(ui, callback):
         try:
             with patch.object(fp_workspace_capture,'publish_staged',save):
                 await page.goto(ui)
+                await open_capture_settings(page)
                 await save_setting('#entry-seconds','6')
                 await save_setting('#no-spin-seconds','6')
                 await save_setting('#spin-retries','1')
@@ -270,6 +271,7 @@ async def verify_setup_failure(ui, callback):
             await expect(page.locator('#next-batch')).to_contain_text('模拟游戏')
             await expect(cards).to_have_count(1)
             both_queued.set()
+            await page.locator('#queue-filter').select_option('all')
             await expect(page.locator('#queue-list [data-game-id="tes-123"] .queue-state')).to_have_text('失败',timeout=12000)
             await expect(page.locator('article[data-game-id="tes-108"]')).to_be_visible(timeout=15000)
             await expect(cards).to_have_count(0,timeout=20000)
@@ -381,6 +383,7 @@ async def verify_evidence_routing(ui,callback):
             await enqueue_batch(page,'tes-108',1)
             cards=page.locator('article.game-window')
             await expect(cards).to_have_count(1)
+            await page.locator('#queue-filter').select_option('all')
             row=page.locator('#queue-list [data-game-id="tes-108"]')
             await expect(cards.first).to_contain_text('nmk',timeout=50000)
             assert len(capture.windows)==1 and len(entries)==2 and not spins
@@ -486,6 +489,7 @@ async def verify_dynamic_limit(ui,callback,delayed=False,gateway_only=False,late
                 async with page.expect_response(lambda r:r.url.endswith('/api/worklist') and r.request.method=='POST' and
                                                 r.request.post_data_json.get('action')=='watchdog'):
                     await page.locator('#spin-retries').press('Tab')
+                await page.locator('#queue-filter').select_option('all')
                 row=page.locator('#queue-list [data-game-id="tes-108"]')
                 await expect(cards.first).to_contain_text('待对账',timeout=22000)
                 assert len(spins)==1 and len(capture.windows)==1
@@ -494,6 +498,7 @@ async def verify_dynamic_limit(ui,callback,delayed=False,gateway_only=False,late
                 print(json.dumps(dict(retained=1,lateConfirmed=1)))
                 return
             await expect(cards).to_have_count(0,timeout=20000)
+            await page.locator('#queue-filter').select_option('all')
             row=page.locator('#queue-list [data-game-id="tes-108"]')
             await expect(row.locator('.queue-state')).to_have_text('失败',timeout=12000)
             reply=await page.request.get(ui+'/api/worklist')
@@ -650,6 +655,7 @@ async def verify_load_queue(ui,callback):
             assert len(visits)==2
             settings=await browser.new_page()
             await settings.goto(ui)
+            await open_capture_settings(settings)
             await expect(settings.locator('#load-concurrency')).to_have_value('2')
             await set_load_limit(settings,4)
             await asyncio.wait_for(four_loading.wait(),12)

@@ -113,6 +113,11 @@ function describe(bytes, directory) {
   };
 }
 
+function gameDirectories(parent, entries) {
+  return entries.filter(e => e.isDirectory() && !e.name.startsWith('.') && e.name.toLowerCase() !== 'converted')
+    .map(e => join(parent, e.name));
+}
+
 // 在后台线程读取录制器已发布的清单，只缓存摘要和文件版本。
 function scan(root, cache) {
   let folders;
@@ -123,10 +128,16 @@ function scan(root, cache) {
     throw error;
   }
   if (realpathSync(root) !== resolve(root)) throw Error('FP 归档根目录不可用。');
+  const directories = gameDirectories(root, folders);
+  const converted = folders.find(e => e.isDirectory() && e.name === 'Converted');
+  if (converted) {
+    const parent = join(root, converted.name);
+    if (realpathSync(parent) === parent)
+      directories.push(...gameDirectories(parent, readdirSync(parent, {withFileTypes:true})));
+  }
   const seen = new Set(), byId = new Map();
-  for (const folder of folders) {
-    if (folder.name.startsWith('.') || !folder.isDirectory()) continue;
-    const directory = join(root, folder.name), file = join(directory, 'manifest.json');
+  for (const directory of directories) {
+    const file = join(directory, 'manifest.json');
     try {
       if (realpathSync(directory) !== directory || realpathSync(file) !== file) continue;
       const info = lstatSync(file, {bigint: true});

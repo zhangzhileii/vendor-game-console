@@ -102,9 +102,23 @@ def convert(args, work, diagnosis, review=None, *, recheck_only=False):
     related=[]
     def review_archive(gaps):
         review.gap_list('archive-selection','同版启动资料', gaps,'needs_capture')
+    def inspect_vendor(target, root, sessions):
+        from vendor_rounds import inspect
+        brand=target['brand']
+        if args.game and args.game!=target['site']:
+            raise ValueError("入队游戏与抓取清单的目标编号不符")
+        stage(diagnosis,"protocol",12,"核对各批次的厂商初始化、游戏动作和派彩回包")
+        evidence=inspect(brand,root,sessions)
+        diagnosis.update(archiveRevision=meta['revision'],vendor_rounds=evidence)
+        counts=evidence['counts']
+        played=counts.get('play',0)
+        message=f"{brand} 共 {len(sessions)} 批，已识别初始化 {counts.get('init',0)} 次、游戏步骤 {played} 次，其中有派彩 {counts.get('paid',0)} 步。"
+        if played or counts.get('unrecognized'):
+            raise ConversionIssue("needs_adapter",message+f" 需适配 {brand} 的原版协议和 TypeScript 计奖服务。")
+        raise CaptureGap(message+" 请在同一窗口保存入场、一次中奖和一次零奖及结算回包。")
     from shaolin_lineage import job_recordings
     sources_for_job = job_recordings(args.source, args.game, args.job, args.origin_family)
-    rows, warnings = read_capture(args.source, metadata=meta, expected_revision=args.revision, round_sources=sources_for_job, related=related,
+    rows, warnings = read_capture(args.source, metadata=meta, expected_revision=args.revision, round_sources=sources_for_job, related=related, inspect_vendor=None if review else inspect_vendor,
                                   **({'review_selection':review_archive} if review else {}))
     target = meta.get("target_game") or {}
     if not meta.get("fp_selection") or not target.get("externalId") or not target.get("site"):
@@ -261,9 +275,13 @@ def convert(args, work, diagnosis, review=None, *, recheck_only=False):
     wins = sum(item.get("payout",0) > 0 for item in decoded)
     if audit.get('scope')=='base_lines':
         audit['source_rounds_scope']='仅启动所选导航。跨批汇总见 batches，逐步验算见 steps。'
-        decoded=line_fixtures
-        wins=audit.get('paid_steps',sum(item['tw']>0 for item in decoded))
-    diagnosis["coverage"] = dict(decoded_steps=audit.get('paid_starts',len(decoded)) if audit.get('batches') else len(decoded), paid_steps=wins, paytable_symbols=audit.get("paytable_symbols",0))
+        if line_fixtures:
+            decoded=line_fixtures
+        # 读图失败时还没有跨批统计，保留已解码的原版回合及派彩数。
+        if 'paid_steps' in audit:
+            wins=audit['paid_steps']
+    decoded_count = audit['paid_starts'] if audit.get('scope')=='base_lines' and 'paid_steps' in audit else len(decoded)
+    diagnosis["coverage"] = dict(decoded_steps=decoded_count, paid_steps=wins, paytable_symbols=audit.get("paytable_symbols",0))
     if not model:
         details = list(audit.get("preflight_gaps") or audit.get("gaps",[])[:1] or ["该玩法尚无可验证的计奖实现。"])
         if review and audit.get("gaps") and audit["gaps"][0] != " ".join(details):

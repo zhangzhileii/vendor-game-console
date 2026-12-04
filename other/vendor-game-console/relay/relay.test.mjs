@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes,createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -68,9 +68,14 @@ test('两台电脑固定绑定、断线重连、手动换绑、旧回执归属�
     all.push(c);return c;
   }
   await start();
-  const a=pc(0);await until(()=>a.tes.ready);
-  const b=pc(1);await until(()=>b.tes.ready);
+  const a=pc(0);await until(()=>a.list().relay.online);
+  assert.equal(a.list().active,'');assert.equal(a.tes.ready,false);
+  await a.saveProfile({name:'采集机甲',rev:0});
+  const b=pc(1);await until(()=>b.list().relay.online);
+  await assert.rejects(b.saveProfile({name:'采集机甲',rev:0}),/已被使用/);
+  await b.saveProfile({name:'采集机乙',rev:0});
   const c=pc(2);await until(()=>c.list().relay.online);
+  await c.saveProfile({name:'采集机丙',rev:0});
   assert.equal(a.list().active,normal);assert.equal(b.list().active,second);
   assert.equal(c.list().active,'');assert.equal(c.tes.ready,false);
   const waiting=c.vendorConnection.read();
@@ -88,6 +93,10 @@ test('两台电脑固定绑定、断线重连、手动换绑、旧回执归属�
   await assert.rejects(b.update({active:normal,rev:1}),/绑定其他电脑/);
   await assert.rejects(a.update({active:demo,rev:0}),/已变更/);
   const id='a'.repeat(32);
+  const claim={gameId:'tes-42',action:'acquire',expectedRev:0,operationId:randomUUID()};
+  await a.coordination.change(claim);
+  await a.coordination.change(claim);
+  await assert.rejects(b.coordination.change({...claim,operationId:randomUUID()}),/采集机甲/);
   await a.tes.open('42',id,null,{ip:'127.0.0.1'});
   assert.equal((await post(paths[0],{...last,secret_key:'wrong'})).code,1204);
   const verify=await post(paths[0],last);
@@ -142,11 +151,14 @@ test('十台模拟电脑各十窗，独立签发、余额和重复结算均按�
     writeFileSync(join(root,'instance','gtt-relay.private.json'),JSON.stringify({origin:'https://capture.example',key}));
     clients.push(createMerchantProfiles(root,{}, {transport:(url,opt)=>fetch(base+new URL(url).pathname,opt)}));
   }
-  await until(()=>clients.every(c=>c.tes.ready));
+  await until(()=>clients.every(c=>c.list().relay.online));
+  await Promise.all(clients.map((c,i)=>c.saveProfile({name:'测试机'+i,rev:0})));
+  const catalogue=JSON.parse(readFileSync(new URL('../tes-catalog.json',import.meta.url),'utf8')).games;
   assert.equal(new Set(clients.map(c=>c.list().active)).size,10);
   const post=async(i,b)=>(await fetch(base+paths[i],{method:'POST',body:JSON.stringify(b)})).json();
   await Promise.all(Array.from({length:100},async(_,i)=>{
-    const c=clients[i%10],id=randomBytes(16).toString('hex'),game=String(i+1);
+    const c=clients[i%10],id=randomBytes(16).toString('hex'),game=catalogue[i].externalId;
+    await c.coordination.change({gameId:'tes-'+game,action:'acquire',expectedRev:0,operationId:randomUUID()});
     await c.tes.open(game,id,null,{ip:'127.0.0.1'});
     const auth=issued.get(game);
     assert.equal(auth.operator_token,c.list().active);

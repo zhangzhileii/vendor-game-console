@@ -76,11 +76,18 @@ def _paylines(directory, manifest, width, height, count, *, sources=None, reel_h
 
     entry = manifest["entry"]["path"].rsplit("/", 1)[0] + "/"
     assets = [a for a in manifest["assets"] if a["path"].startswith(entry) and "/" not in a["path"][len(entry):]]
+    selector_pattern = r"\.((?:iw_)?paytable_paylines?)\.(pl_?|paytable_|pay_line_|payline_)0*1\{"
+    if labels is not None:
+        # 以本款赔付表第一张图的两个 CSS 类名定位图集，后面仍逐张核对编号和图像坐标。
+        first = re.fullmatch(r"([A-Za-z_][\w-]{0,63}) ([A-Za-z_][A-Za-z_-]{0,63})(0*1)", labels[0]) if labels and isinstance(labels[0],str) else None
+        require(first is not None, "赔付表第一条线的图标类名未能识别。")
+        atlas, prefix, number = map(re.escape, first.groups())
+        selector_pattern = rf"\.({atlas})\.({prefix}){number}\{{"
     styles = []
     for a in assets:
         if a["path"].endswith(".css") and a["output_bytes"] < 262144:
             css = (directory / a["file"]).read_text(encoding="utf8")
-            selector = re.search(r"\.((?:iw_)?paytable_paylines?)\.(pl_?|paytable_|pay_line_|payline_)0*1\{", css)
+            selector = re.search(selector_pattern, css)
             if selector:
                 styles.append((css,a,*selector.groups()))
     if not styles and not any(a['path'].endswith('.css') for a in assets):

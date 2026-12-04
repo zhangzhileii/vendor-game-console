@@ -901,7 +901,7 @@ def compile_rules(rows, directory, manifest, bundle, *, native=False, rule_mater
                 output["failure_code"] = "verified_payout_missing_generator"
             raise RuleGap("列倍数及路数已单独回算。新盘面生成仍需验算银框升级、金框转 Wild、掉落补位和免费重触发的状态转换。")
         if handler:
-            materials = {"directory": directory, "manifest": manifest, "line_sources":output["rule_sources"]} if handler.__name__ in ("zombie_blasters","hallow_win","fixed_summoning_lines", "paired_reel_lines", "held_wild_lines", "fortune_ox", "buffalo_reels", "perfect_strike", "jungle_delight", "emperors_favour", "heist_stakes", "vampires_charm", "bikini_paradise", "double_fortune", "shaolin_soccer", "wings_of_iguazu", "jewels_of_prosperity", "great_icescape") else {}
+            materials = {"directory": directory, "manifest": manifest, "line_sources":output["rule_sources"]} if handler.__name__ in ("mahjong_ways","zombie_blasters","hallow_win","fixed_summoning_lines", "paired_reel_lines", "held_wild_lines", "fortune_ox", "buffalo_reels", "perfect_strike", "jungle_delight", "emperors_favour", "heist_stakes", "vampires_charm", "bikini_paradise", "double_fortune", "shaolin_soccer", "wings_of_iguazu", "jewels_of_prosperity", "great_icescape") else {}
             if handler.__name__=="shaolin_soccer" and independent:
                 materials["independent"]=independent["steps"]
             try:

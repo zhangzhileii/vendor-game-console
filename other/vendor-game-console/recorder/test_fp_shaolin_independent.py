@@ -52,6 +52,10 @@ class IndependentRoundsTests(unittest.TestCase):
             finally:
                 conn.close()
             self.assertEqual(job_recordings(game,'g',1),{('ra','wa'),('rb','wb')})
+            converted=game.parent/'Converted'/game.name
+            converted.parent.mkdir()
+            game=game.rename(converted)
+            self.assertEqual(job_recordings(game,'g',1),{('ra','wa'),('rb','wb')})
             self.assertIsNone(job_recordings(game,'g',3))
             for args in [('g',2),('g',1,'c'),('other',1),('g',3,'missing')]:
                 with self.assertRaises(CaptureGap):

@@ -58,7 +58,7 @@ export function createMerchantProfiles(root, env, relayOptions) {
     return current();
   }
   return {
-    list, update, checkReady, checkQueueReady, fixed:true,
+    list, update, saveProfile:async input=>{await relay.saveProfile(input.name,input.rev);return list();}, coordination:relay.coordination, checkReady, checkQueueReady, fixed:true,
     modeFor(id) {
       if (id) {
         const profile=owner(id);

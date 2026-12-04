@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,renameSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -8,6 +8,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import test from 'node:test';
 import {createWorklist} from './worklist.mjs';
 import {events} from './browser-tests/panel-events.mjs';
+import {createArchiveReader} from './conversion-archives.mjs';
 
 function reviewFixture(){
   const base=mkdtempSync(join(tmpdir(),'fp-review-')),archiveRoot=join(base,'archives'),completedDir=join(base,'completed');
@@ -21,6 +22,28 @@ function reviewFixture(){
   }
   return {base,archiveRoot,completedDir,games};
 }
+
+test('原件移到 Converted 后保留修订，跨目录重复归档不能入队', async () => {
+  const {base,archiveRoot} = reviewFixture();
+  const reader = createArchiveReader(archiveRoot);
+  try {
+    const id = 'tes-1';
+    const before = (await reader.read(true)).find(game => game.id === id);
+    const target = join(archiveRoot,'Converted',id);
+    mkdirSync(join(archiveRoot,'Converted'));
+    renameSync(before.directory,target);
+    const after = await reader.read(true);
+    assert.equal(after.length,3);
+    assert.equal(after.find(game => game.id === id).directory,target);
+    assert.equal(after.find(game => game.id === id).revision,before.revision);
+    mkdirSync(before.directory);
+    writeFileSync(join(before.directory,'manifest.json'),readFileSync(join(target,'manifest.json')));
+    assert.equal((await reader.read(true)).some(game => game.id === id),false);
+  } finally {
+    reader.close();
+    rmSync(base,{recursive:true,force:true});
+  }
+});
 
 test('单款重新核对可以同时提示补抓与适配，普通局成品不能发布，也不带跑其他游戏',async t=>{
   const {base,archiveRoot,completedDir,games}=reviewFixture();

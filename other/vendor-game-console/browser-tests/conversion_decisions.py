@@ -57,8 +57,11 @@ def main():
             return route.fulfill(json=dict(games=[]))
         if name == '/api/publication':
             return route.fulfill(json=dict(environments=[], jobs=[]))
+        if name == '/api/analysis/games':
+            return route.fulfill(json=dict(summary=dict(total=1,archiveGames=0,products=0,fullVerified=0,unlisted=None),
+                tickets={},capture=dict(phases={},pendingSettlement=0),groups=[],games=[]))
         if name in ('/conversion.html','/conversion.css','/conversion.js','/publication.js','/acceptance.js',
-                    '/game-cover.css','/game-cover.js','/style.css'):
+                    '/game-cover.css','/game-cover.js','/game-overview.js','/style.css'):
             return route.fulfill(path=PUBLIC/name[1:])
         return route.abort()
 
@@ -66,7 +69,7 @@ def main():
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={'width':1280,'height':850})
         page.route('**/*', route_request)
-        page.goto(ORIGIN+'/conversion.html')
+        page.goto(ORIGIN+'/conversion.html#running-queues')
         current=page.locator('#job-42')
         expect(current.locator('progress')).to_have_attribute('value','16')
         expect(current.get_by_text('归档中的游戏编号已吻合。')).to_be_visible()
@@ -77,14 +80,16 @@ def main():
         expect(current).to_have_count(0)
         page.locator('#locate-decision').click()
         expect(current).to_be_focused()
-        current.get_by_role('button',name='跳过并继续').click()
+        current.get_by_text('诊断操作',exact=True).click()
+        current.get_by_role('button',name='跳过此项并继续诊断').click()
         expect(current.get_by_text('未通过 · 赔付规则')).to_be_visible()
         page.reload()
         expect(current.get_by_text('已跳过 · 原版符号图：此批缺少一张符号图')).to_be_visible()
         page.set_viewport_size({'width':375,'height':812})
         expect(current.get_by_role('button',name='结束转换')).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
-        current.get_by_role('button',name='跳过并继续').click()
+        current.get_by_text('诊断操作',exact=True).click()
+        current.get_by_role('button',name='跳过此项并继续诊断').click()
         expect(current.locator('.pill')).to_have_text('转换成功 · 跳过 2 项')
         expect(current.get_by_text('下载转换报告（含跳过项）')).to_be_visible()
         expect(current.get_by_text('计算服务 · 未导出')).to_be_visible()

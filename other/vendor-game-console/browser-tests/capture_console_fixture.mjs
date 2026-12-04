@@ -22,7 +22,7 @@ const tes = {
   },
   async close() {},
 };
-const ui = createConsole({catalog,tes,recorderOptions:{
+const ui = createConsole({requireDeviceAccount:false,catalog,tes,recorderOptions:{
   python:process.argv[2],
   script:fileURLToPath(new URL('./capture_worker_fixture.py',import.meta.url)),
   env:{FP_CAPTURE_ROOT:process.argv[3],FP_CAPTURE_HEADLESS:'1',FP_FIXTURE_CDP_PORT:process.argv[4]},

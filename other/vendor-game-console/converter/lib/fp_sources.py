@@ -413,7 +413,7 @@ def startup(row, target):
     return None if target.get("brand") == "PG" and path.endswith("/entry.html") else 1
 
 
-def select_rows(header, root, *, independent_of=None, review_selection=None, round_sources=None, related=None):
+def select_rows(header, root, *, independent_of=None, review_selection=None, round_sources=None, related=None, inspect_vendor=None):
     from reader import _body_path, _disk_body
 
     archive = header["fp_archive"]
@@ -445,6 +445,8 @@ def select_rows(header, root, *, independent_of=None, review_selection=None, rou
                 raise ValueError("FP 网络记录与正文索引不符。")
         by_session[row["fp_batch_id"]].append(row)
 
+    if inspect_vendor and target.get("brand") in {"PP","IGT","RT"}:
+        inspect_vendor(target,root,by_session)
     checked = {}
     loads = []
     for sid, rows in by_session.items():

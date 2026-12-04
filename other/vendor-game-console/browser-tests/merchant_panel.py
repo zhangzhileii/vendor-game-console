@@ -11,9 +11,18 @@ async def verify(origin):
     for s, state in zip(slots, ['mine', 'free', 'occupied', 'free']):
         s['status'] = state
     relay = dict(slot=slots[0]['id'], slots=slots, rev=1, online=True, origin='https://capture.example')
+    relay.update(protocol=2,profile=dict(id='me',name='',rev=0),
+                 owners=[dict(id='other',name='采集二号',online=False)])
+    slots[2]['owner']='other'
     saves = []
 
     async def respond(route):
+        if route.request.url.endswith('/device-profile'):
+            assert route.request.post_data_json == dict(name='采集一号',rev=0)
+            relay['profile'].update(name='采集一号',rev=1)
+            relay['owners'].append(dict(id='me',name='采集一号',online=True))
+            slots[0]['owner']='me'
+            return await route.fulfill(json=dict(active=relay['slot'],relay=relay))
         if route.request.url.endswith('/merchant-profile'):
             data = route.request.post_data_json
             saves.append(data)
@@ -32,9 +41,26 @@ async def verify(origin):
             page = await browser.new_page(viewport={'width':390, 'height':844})
             await page.route('**/api/vendor-connection', respond)
             await page.route('**/api/merchant-profile', respond)
+            await page.route('**/api/device-profile', respond)
+            async def queue(route):
+                response=await route.fetch()
+                data=await response.json()
+                data['deviceQueue']=dict(available=True,online=True,name='采集一号',revisions={'tes-123':2},
+                    games={'tes-123':dict(mine=False,name='采集二号',online=True,windows=2)})
+                await route.fulfill(response=response,json=data)
+            await page.route('**/api/worklist',queue)
             await page.goto(origin+'/#merchants')
             radios = page.locator('#merchant-choices input')
             save = page.locator('#merchant-apply')
+            await expect(page.locator('#device-name')).to_be_visible()
+            await page.locator('#device-name').fill('采集一号')
+            await page.locator('#device-save').click()
+            await expect(page.locator('#merchant-current')).to_contain_text('采集一号')
+            await expect(page.locator('#merchant-choices')).to_contain_text('采集二号 · 离线保留')
+            await page.locator('#device-filter').select_option('other')
+            await expect(page.locator('#result-list .game-result')).to_have_count(1)
+            await expect(page.locator('#result-list .claim-state')).to_have_text('采集二号 · 开窗中 · 2 窗')
+            await expect(page.locator('#enqueue')).to_be_disabled()
             await expect(radios).to_have_count(15)
             await expect(radios.nth(2)).to_be_disabled()
             await page.locator('#merchant-filter').select_option('demo')

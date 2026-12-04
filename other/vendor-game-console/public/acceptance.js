@@ -14,7 +14,9 @@
         '，本批原站' + (checks.rule_observed === 'passed' ? '已抓到对应回合' : '尚缺对应回合'));
     }
     if (checks.local_fixture === 'passed') lines.push('可用已验算的闭合回合做本地结算联调，入口见失败报告。');
-    if (checks.history) lines.push(checks.history === 'failed' ? 'History 存在失败项，见逐局报告。' : 'History 仍有待核实项，见逐局报告。');
+    lines.push(checks.history === 'passed' ? 'History · 通过' :
+      checks.history === 'failed' ? 'History · 未通过，见逐局报告' :
+      checks.history === 'skipped' ? 'History · 已跳过' : 'History · 待核对');
     return lines;
   };
 }());

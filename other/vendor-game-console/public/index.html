@@ -12,16 +12,18 @@
   <script src="/planner.js" defer></script>
   <script src="/capture-commands.js" defer></script>
   <script src="/vendor-status.js" defer></script>
+  <script src="/game-export.js" defer></script>
+  <script src="/field-help.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="bar-content">
+    <div class="bar-content workspace-bar">
       <div class="brand"><span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i></span>游戏工作台</div>
-      <div class="vendor-tools">
-        <label id="merchant-picker" hidden>TES 商户
+      <label id="merchant-picker" hidden>TES 商户
           <select id="merchant-mode"><option value="">正在连接 GTT</option></select>
-        </label>
+      </label>
+      <div class="vendor-tools">
         <button id="manage-merchants" type="button" aria-controls="merchants" aria-expanded="false" hidden>商户管理</button>
         <button id="connect-vendor" type="button" aria-controls="vendor-details" disabled>连接厂商</button>
         <span id="network" class="network" role="status">厂商连接待验证</span>
@@ -35,7 +37,11 @@
         <button id="merchant-close" type="button">收起</button>
       </div>
       <p id="merchant-current"></p>
-      <p>首次连接会自动分配空闲普通商户。手动切换前请保存活动窗口并核对回执。绑定成功后，刷新、断线和重启都会保留原选择。</p>
+      <form id="device-form" hidden>
+        <label for="device-name">设备账号</label><input id="device-name" maxlength="32" autocomplete="off" required placeholder="例如：采集机-03">
+        <button type="submit" id="device-save">保存设备账号</button>
+      </form>
+      <p><span id="device-instructions">首次连接先保存设备名称，再分配空闲普通商户。</span>手动切换前请保存活动窗口并核对回执。绑定成功后，刷新、断线和重启都会保留原选择。</p>
       <div class="merchant-line">
         <label>显示商户 <select id="merchant-filter"><option value="all">全部</option><option value="normal">普通模式</option><option value="demo">演示模式</option><option value="free">可绑定</option></select></label>
         <button id="merchant-refresh" type="button">重新核对</button>
@@ -51,9 +57,8 @@
     <details>
       <summary>采集原版 History 和单局详情</summary>
       <p>在已获授权的测试账号中打开游戏菜单的 History。选择有旧记录的日期，依次查看今天、近七天、自定义、空日期和末页。打开已有单局，展开交易、连消和免费子局，等图形加载完成再保存。无需下注。没有旧记录时请标明缺项。</p>
-      <a href="/conversion.html#history-review">查看已保存的 History 样本和待补资源</a>
+      <a id="history-conversion-link" data-url="/conversion.html#history-review" aria-disabled="true" rel="noopener">查看已保存的 History 样本和待补资源</a>
     </details>
-    
     <p id="merchant-feedback" role="status" hidden></p>
     <details id="vendor-details" hidden>
       <summary>厂商连接详情</summary>
@@ -62,47 +67,54 @@
     </details>
     <section class="launch-panel" aria-labelledby="launch-heading">
       <div class="panel-heading">
-        <span class="section-line" aria-hidden="true"></span><h1 id="launch-heading">打开游戏</h1>
-        <div class="catalog-tools"><button id="reload-catalog" class="text-button" type="button">刷新目录</button><button id="capture-browser" class="text-button" type="button" disabled>打开原始文件夹</button><span class="capture-active">录制工作台</span><a class="conversion-link" id="conversion-link" href="#conversion-upgrade" rel="noopener">游戏转换台<span aria-hidden="true" id="conversion-arrow" hidden> ↗</span></a></div>
+        <span class="section-line" aria-hidden="true"></span><h1 id="launch-heading">选择游戏</h1>
+        <div class="catalog-tools"><button id="reload-catalog" class="text-button" type="button">刷新目录</button><button id="capture-browser" class="text-button" type="button" disabled>打开原始文件夹</button><button type="button" id="export-toggle" class="text-button" aria-expanded="false" aria-controls="export-panel">导出 game 文件夹</button><span class="capture-active">录制工作台</span><a class="conversion-link" id="conversion-link" data-url="/conversion.html" aria-disabled="true" rel="noopener">游戏转换台<span aria-hidden="true" id="conversion-arrow" hidden> ↗</span></a></div>
       </div>
-      <p id="conversion-upgrade" tabindex="-1">当前服务尚未启用转换台。请先保存正在抓取的记录，再在启动工作台的窗口重启服务。重启后点击“刷新目录”，即可打开游戏转换台。</p>
+      <section id="export-panel" aria-label="导出本机游戏原件" hidden>
+        <label for="export-directory">ZIP 保存目录</label>
+        <div class="export-controls"><input id="export-directory" placeholder="可输入现有文件夹的完整路径" autocomplete="off">
+          <button type="button" id="export-start" class="secondary">选择目录并导出</button></div>
+        <p id="export-status" role="status"></p>
+      </section>
       <div class="catalog-filters">
         <label for="brand">厂牌<select id="brand" disabled><option value="">全部厂牌</option></select></label>
-        <label for="status-filter">抓取状态<select id="status-filter"><option value="">全部状态</option><option value="unseen">未抓</option><option value="recording">进行中</option><option value="not_entered">未进入游戏</option><option value="failed">失败</option><option value="needs_adapter">待适配</option><option value="rework">返工</option><option value="success">成功</option><option value="completed">已完成</option></select></label>
+        <label for="status-filter">抓取状态<select id="status-filter"><option value="">全部状态</option><option value="unseen">未抓</option><option value="recording">进行中</option><option value="not_entered">未进入游戏</option><option value="failed">失败</option><option value="needs_adapter">待适配</option><option value="rework">返工</option><option value="success">采集已归档</option><option value="completed">本组转换已生成</option></select></label>
+        <label id="device-filter-label" hidden>设备归属<select id="device-filter"><option value="">全部设备</option><option value="free">可入队</option><option value="mine">本机队列</option><option value="other">其他设备</option><option value="open">开窗中</option></select></label>
         <label for="game-search">搜索游戏<input id="game-search" type="search" placeholder="输入中英文名称或游戏编号" maxlength="120" autocomplete="off" disabled></label>
         <button class="secondary" id="browse-results" type="button" aria-controls="catalog-results" aria-expanded="false">查看游戏封面</button>
       </div>
       <section id="catalog-results" class="catalog-results" aria-label="游戏查询结果" hidden>
         <div class="results-heading"><strong id="results-count"></strong><button type="button" id="close-results" class="text-button">收起</button></div>
-        <div id="result-list"></div><button id="more-results" class="text-button" type="button" hidden>显示更多</button>
+        <div id="result-list"></div>
       </section>
       <form id="launcher">
-        <div class="game-field"><label for="game">游戏 <span id="match-count" aria-live="polite"></span></label><div class="game-picker-value"><span id="selected-game-cover"></span><select id="game" aria-controls="catalog-results" disabled><option>正在读取游戏目录…</option></select><button id="remove-selected" class="queue-remove" type="button" hidden>移出队列</button></div></div>
-        <label for="edit-status" class="edit-field">修改状态<select id="edit-status" disabled><option value="" hidden>—</option><option value="unseen">未抓</option><option value="recording">进行中</option><option value="not_entered">未进入游戏</option><option value="failed">失败</option><option value="rework">返工</option><option value="success">成功</option><option value="completed">已完成</option><option value="auto">跟随抓取记录</option></select></label>
-        <div class="capacity-setting" role="group" aria-label="最大窗口数"><span>最大窗口数</span><div class="capacity-adjust"><button id="max-minus" type="button" aria-label="减少最大窗口数" disabled>−</button><output id="max-windows">—</output><button id="max-plus" type="button" aria-label="增加最大窗口数" disabled>＋</button></div></div>
-        <label class="spin-field" for="load-concurrency">同时加载窗口<input id="load-concurrency" type="number" inputmode="numeric" min="1" step="1" title="可同时启动首屏的窗数，调大后按顺序放行等待中的游戏。" disabled></label>
-        <label class="spin-field mode-field" for="spin-mode">采集方式<select id="spin-mode" disabled><option value="dynamic">按游戏条件</option><option value="fixed">固定局数测试</option></select></label>
-        <label class="spin-field" for="spin-target"><span id="spin-target-label">每窗 Spin 上限</span><input id="spin-target" type="number" inputmode="numeric" min="0" max="9999" step="1" value="0" title="0 为手动，设置对新任务生效" disabled></label>
-        <label class="spin-field recovery-time" for="no-spin-seconds">Spin 无进展（秒）<input id="no-spin-seconds" type="number" inputmode="numeric" min="1" step="1" placeholder="默认 20" aria-describedby="recovery-help" disabled></label>
-        <label class="spin-field recovery-time" for="entry-seconds">首次入场等待（秒）<input id="entry-seconds" type="number" inputmode="numeric" min="1" step="1" disabled></label>
-        <label class="spin-field" for="spin-retries">最大刷新重试次数<input id="spin-retries" type="number" inputmode="numeric" min="0" step="1" value="2" aria-describedby="recovery-help" disabled></label>
+        <div class="game-field"><label for="game">游戏 <span id="match-count" aria-live="polite"></span></label><div class="game-picker-value"><span id="selected-game-cover"></span><select id="game" aria-controls="catalog-results" disabled><option>正在读取游戏目录…</option></select></div></div>
         <button type="button" class="primary" id="enqueue" disabled><span aria-hidden="true">↓</span> 加入队列</button>
+        <button id="remove-selected" class="queue-remove" type="button" hidden>移出队列</button>
         <button class="secondary" id="open-check" type="button" hidden>打开自检窗口</button>
       </form>
-      <p id="recovery-help">Spin 默认等待 20 秒。已发送的投注先核对钱包，只恢复当前游戏。重试用尽时保留窗口和原件。未确认的投注继续等待对账。</p>
+      <details id="capture-settings"><summary>采集设置</summary>
+        <div class="capture-settings-grid">
+        <label for="edit-status" class="edit-field">人工标记<select id="edit-status" disabled><option value="" hidden>—</option><option value="rework">返工</option><option value="auto">跟随抓取记录</option></select></label>
+        <div class="capacity-setting" role="group" aria-label="最大窗口数"><span>最大窗口数</span><div class="capacity-adjust"><button id="max-minus" type="button" aria-label="减少最大窗口数" disabled>−</button><output id="max-windows">—</output><button id="max-plus" type="button" aria-label="增加最大窗口数" disabled>＋</button></div></div>
+        <div class="spin-field"><label for="load-concurrency">同时加载窗口</label><span class="help-wrap"><button type="button" class="help-trigger" aria-label="同时加载窗口说明" aria-describedby="load-help" aria-expanded="false">?</button><span id="load-help" class="help-tip" role="tooltip">可同时启动首屏的窗数，调大后按顺序放行等待中的游戏。</span></span><input id="load-concurrency" type="number" inputmode="numeric" min="1" step="1" disabled aria-describedby="load-help"></div>
+        <label class="spin-field mode-field" for="spin-mode">采集方式<select id="spin-mode" disabled><option value="dynamic">按游戏条件</option><option value="fixed">固定局数测试</option></select></label>
+        <div class="spin-field"><label for="spin-target"><span id="spin-target-label">每窗 Spin 上限</span></label><span class="help-wrap"><button type="button" class="help-trigger" aria-label="每窗 Spin 上限说明" aria-describedby="target-help" aria-expanded="false">?</button><span id="target-help" class="help-tip" role="tooltip">设为 0 时手动采集。新设置对新任务生效。</span></span><input id="spin-target" type="number" inputmode="numeric" min="0" max="9999" step="1" value="0" disabled aria-describedby="target-help"></div>
+        <div class="spin-field recovery-time"><label for="no-spin-seconds">Spin 无进展（秒）</label><span class="help-wrap"><button type="button" class="help-trigger" aria-label="Spin 无进展说明" aria-describedby="recovery-help" aria-expanded="false">?</button><span id="recovery-help" class="help-tip" role="tooltip">默认等待 20 秒。已发送的投注先核对钱包，只恢复当前游戏。</span></span><input id="no-spin-seconds" type="number" inputmode="numeric" min="1" step="1" placeholder="默认 20" disabled aria-describedby="recovery-help"></div>
+        <label class="spin-field recovery-time" for="entry-seconds">首次入场等待（秒）<input id="entry-seconds" type="number" inputmode="numeric" min="1" step="1" disabled></label>
+        <div class="spin-field"><label for="spin-retries">最大刷新重试次数</label><span class="help-wrap"><button type="button" class="help-trigger" aria-label="最大刷新重试次数说明" aria-describedby="retry-help" aria-expanded="false">?</button><span id="retry-help" class="help-tip" role="tooltip">重试用尽时保留窗口和原件。未确认的投注继续等待对账。</span></span><input id="spin-retries" type="number" inputmode="numeric" min="0" step="1" value="2" disabled aria-describedby="retry-help"></div>
+        </div>
       <p id="short-spin-help" hidden>协议预检需要同一次启动至少 8 个已结算的付费回合。 <button id="set-eight-spins" class="text-button" type="button">将新窗设为 8 次</button></p>
-      <div id="selected-conditions" class="condition-entry" hidden></div>
+      </details>
       <div class="queue-bar">
-        <div class="queue-heading"><h2>自动开窗队列</h2><button id="toggle-queue" class="queue-count" aria-expanded="true" aria-controls="queue-details" type="button">收起明细 ▴</button></div>
-        <label class="auto-label"><input id="auto-enqueue" type="checkbox" disabled>选中游戏时自动入队</label>
+        <div class="queue-heading"><h2>自动开窗队列</h2><button id="toggle-queue" class="queue-count" aria-expanded="true" aria-controls="queue-details" type="button">收起明细 ▴</button><span class="help-wrap"><button type="button" class="help-trigger" aria-label="自动开窗队列说明" aria-describedby="queue-guide" aria-expanded="false">?</button><span id="queue-guide" class="help-tip" role="tooltip">缺回合样本时继续 Spin，缺规则或初始化时补录。遇到未知玩法或计奖差异时停止新投注，保存本局原件供核对。</span></span></div>
         <select id="resume-group" aria-label="选择要续抓的中断批次" hidden></select>
         <button type="button" class="queue-action" id="resume-interrupted" hidden>续抓上次中断的窗口</button>
         <button type="button" class="queue-action" id="start-next" disabled>立即调度</button>
-        <p class="queue-guide" id="queue-guide">缺回合样本时继续 Spin，缺规则或初始化时补录。遇到未知玩法或计奖差异时停止新投注，保存本局原件供核对。</p>
         <div class="queue-overview"><span>下一款 <span id="next-game-cover"></span><strong id="next-batch">—</strong></span><span id="current-batch">正在读取队列…</span></div>
       </div>
       <section id="queue-details" aria-label="队列明细">
-        <label for="queue-filter">查看任务 <select id="queue-filter"><option value="all">全部任务</option><option value="pending">排队中</option><option value="active">执行中</option><option value="blocked">待重试</option><option value="verification">转换验算</option></select></label>
+        <label for="queue-filter">查看任务 <select id="queue-filter"><option value="current">当前任务（排队和执行）</option><option value="all">全部任务</option><option value="pending">排队中</option><option value="active">执行中</option><option value="blocked">待重试</option><option value="verification">转换验算</option></select></label>
         <ol id="queue-list" aria-label="采集进度与转换验算结果"></ol>
         <div class="queue-pages" hidden><button type="button" id="queue-prev" class="queue-count">上一页</button><span id="queue-page"></span><button type="button" id="queue-next" class="queue-count">下一页</button></div>
       </section>
@@ -136,6 +148,5 @@
     <div class="condition-heading"><h2 id="condition-title">需满足条件</h2><button type="button" id="condition-close" aria-label="关闭条件明细">关闭</button></div>
     <div id="condition-body"></div>
   </section>
-  <div id="logo-preview" hidden aria-hidden="true"><img alt=""><span></span></div>
 </body>
 </html>

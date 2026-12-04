@@ -5,7 +5,7 @@ import re
 import shutil
 from sqlite3 import Error as StorageError
 
-from fp_game_paths import SESSION_ID, checked_directory, fp_catalog, fp_storage_root, header, plain_directory
+from fp_game_paths import SESSION_ID, archive_directories, checked_directory, fp_catalog, fp_storage_root, header, plain_directory
 
 GAME_ID = re.compile(r'tes-[A-Za-z0-9_-]{1,80}')
 
@@ -32,9 +32,7 @@ def game_rows(root, active=(), errors=(), open_windows=()):
             session_count=0, file_count=0, windows=[], errors=[], open_windows=[], panel_evidence=[], archived_windows=[],protocol_evidence=[]))
 
     if plain_directory(root):
-        for game in root.iterdir():
-            if game.name.startswith('.') or not checked_directory(root, game):
-                continue
+        for game in archive_directories(root):
             try:
                 target, ids, count, windows, evidence, protocol = header(game, with_observations=True)
                 if not GAME_ID.fullmatch(target['site']):

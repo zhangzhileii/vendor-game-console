@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'recorder'))
-from managed_fixture import enqueue_batch, recorded_workspace
+from managed_fixture import open_capture_settings, enqueue_batch, recorded_workspace
 from window_sizes import geometry, same_size
 
 CATALOG = json.loads((ROOT/'tes-catalog.json').read_text(encoding='utf-8'))['games']
@@ -68,6 +68,10 @@ async def open_context(browser, ui, errors, mobile=False, managed_stack=None):
     page.set_default_timeout(7000)
     page.on('pageerror', lambda e: errors.append(str(e)))
     await page.goto('/')
+    await expect(page.locator('#capture-settings')).not_to_have_attribute('open','')
+    await expect(page.locator('#enqueue')).to_be_visible()
+    await expect(page.locator('#queue-filter')).to_have_value('current')
+    await open_capture_settings(page)
     await expect(page.locator('#brand')).to_have_value('PG')
     return ctx, page
 
@@ -110,14 +114,14 @@ async def verify_covers(page, touch=False):
     browse = page.locator('#browse-results')
     if not await page.locator('#catalog-results').is_visible():
         await browse.click()
-    await page.locator('#more-results').click()
-    assert await page.locator('#result-list .game-result').count()>24
+    await expect(page.locator('#more-results')).to_have_count(0)
+    await expect(page.locator('#result-list .game-result')).to_have_count(len(await listed_ids(page)))
     await page.locator('#game-search').fill('Buffalo Win')
     card=page.locator('#result-list [data-game-id="tes-108"]')
     image=card.locator('img')
     await expect(image).to_have_attribute('src','/api/game-logos/tes-108.png')
     await image.evaluate("e=>e.decode()")
-    preview=page.locator('#logo-preview')
+    preview=page.locator('.game-cover-preview')
     if touch:
         # 真实触屏手势先将封面滚进视野再点按，避免点按后由浏览器补发滚动并收起预览。
         await card.scroll_into_view_if_needed()
@@ -192,15 +196,20 @@ async def verify_status(page):
     edit = page.locator('#edit-status')
     for game_id,status in expected_marks.items():
         await select_game(page,game_id)
-        await expect(edit.locator('option[value="completed"]')).to_have_js_property('disabled', True)
+        await expect(edit.locator('option[value="completed"]')).to_have_count(0)
         if game_id=='tes-108':
             await wait_worklist(page,lambda w:w['games'].get(game_id,{}).get('autoStatus')==status,
                                 '已有 FP 归档状态未进入目录')
         else:
-            await edit.select_option(status)
+            # 模拟升级前的历史标记，验证新版仍可读取和筛选。
+            origin = await page.evaluate('location.origin')
+            response = await page.request.post('/api/worklist', headers={'Origin':origin},
+                data=dict(action='status',gameId=game_id,status=status))
+            assert response.ok, response.status
             await wait_worklist(page,lambda w:w['games'].get(game_id,{}).get('manualStatus')==status,
                                 '手动状态未保存：'+game_id)
     await page.reload()
+    await open_capture_settings(page)
     await expect(page.locator('#brand')).to_have_value('PG')
     rank = {'unseen':0,'recording':1,'unmet':2,'not_entered':3,'failed':4,'success':5}
     state=(await read_worklist(page))['games']
@@ -212,12 +221,11 @@ async def verify_status(page):
         if status != 'unseen':
             assert await listed_ids(page)==[key for key,value in expected_marks.items() if value==status]
         await expect(game).to_have_attribute('data-status',status)
-        await expect(edit).to_have_attribute('data-status',status)
         swatches = await page.locator(
             '#game, #game option:checked, #status-filter, #status-filter option:checked, '
-            '#edit-status, #edit-status option:checked, #result-list .status-pill'
+            '#result-list .status-pill'
         ).evaluate_all('nodes => nodes.map(n => [getComputedStyle(n).color, getComputedStyle(n).backgroundColor])')
-        assert len(swatches) >= 7 and all(pair == swatches[0] for pair in swatches), (status, swatches)
+        assert len(swatches) >= 5 and all(pair == swatches[0] for pair in swatches), (status, swatches)
         colors.add(tuple(swatches[0]))
         option = game.locator('option:checked')
         text = await option.inner_text()
@@ -228,12 +236,12 @@ async def verify_status(page):
     await status_filter.select_option('')
     await expect(status_filter).to_have_attribute('data-status','')
     await select_game(page,'tes-108')
-    await edit.select_option('failed')
-    await wait_worklist(page,lambda w:w['games']['tes-108']['status']=='failed','手动失败未生效')
-    await expect(game).to_have_attribute('data-status','failed')
+    await edit.select_option('rework')
+    await wait_worklist(page,lambda w:w['games']['tes-108']['status']=='rework','返工标记未生效')
+    await expect(game).to_have_attribute('data-status','rework')
     await edit.select_option('auto')
     await wait_worklist(page,lambda w:not w['games']['tes-108']['manualStatus'] and
-                        w['games']['tes-108']['status']=='success','取消手动状态后未恢复已发布记录')
+                        w['games']['tes-108']['status']=='success','取消手动状态后未恢复归档状态')
     await expect(game).to_have_attribute('data-status','success')
     await expect(edit).to_have_attribute('data-status','success')
 
@@ -267,24 +275,22 @@ async def verify_queue_selection(page):
     await status_filter.select_option('success')
     assert await listed_ids(page) == ['tes-108']
     await add.click()
-    await expect(game.locator('option:checked')).to_contain_text('【成功】【已入队】')
+    await expect(game.locator('option:checked')).to_contain_text('【采集已归档】【已入队】')
     await expect(game).not_to_be_focused()
     await expect(page.locator('#planner-notice')).to_contain_text('当前列表没有其他可加入的游戏')
 
     await page.reload()
+    await open_capture_settings(page)
     await expect(game.locator(f'option[value="{second}"]')).to_contain_text('【已入队】')
     await select_game(page, first)
     await page.locator('#remove-selected').click()
     await expect(page.locator('#remove-selected')).to_be_hidden()
-    await page.locator('#auto-enqueue').check()
     await game.press('Enter')
-    card = page.locator('#result-list .result-card').filter(has=page.locator(f'.game-result[data-game-id="{second}"]'))
-    await card.get_by_role('button',name=re.compile('^移出队列 ')).press('Enter')
-    await expect(card.get_by_role('button',name=re.compile('^移出队列 '))).to_have_count(0)
-    await expect(game).to_have_value(first)
-    await expect(page.locator('#catalog-results')).to_be_visible()
-    await page.locator('#close-results').click()
-    await page.locator('#auto-enqueue').uncheck()
+    card = page.locator(f'#result-list .game-result[data-game-id="{second}"]')
+    await card.press('Enter')
+    await expect(game).to_have_value(second)
+    await page.locator('#remove-selected').click()
+    await expect(page.locator('#remove-selected')).to_be_hidden()
     assert [b['gameId'] for b in (await read_worklist(page))['queue']['pending']] == [last,'tes-108']
     for chosen in (last, 'tes-108'):
         await page.locator(f'#queue-list [data-game-id="{chosen}"]').get_by_role('button', name=re.compile('^移出队列 ')).click()
@@ -379,18 +385,19 @@ async def verify_queue(page):
     assert mobile['columns']==1 and not mobile['overflow'] and not mobile['outside'], mobile
     await page.set_viewport_size({'width':1920,'height':1080})
 
-    # 选择自动入队的第二款；即使第一款暂时没有空位，队首与顺序也应保持。
+    # 浏览第二款不会入队。明确加入后沿用原 FIFO 顺序。
     await expect(page.locator('#spin-mode')).to_have_value('dynamic')
     await expect(page.locator('#spin-target-label')).to_have_text('每窗 Spin 上限')
     await page.locator('#spin-mode').select_option('fixed')
     await wait_worklist(page,lambda w:w['spinMode']=='fixed','固定局数设置未保存')
     await expect(page.locator('#spin-target-label')).to_have_text('每窗 Spin 次数')
     await page.locator('#spin-target').fill('20')
-    await page.locator('#auto-enqueue').check()
-    await wait_worklist(page, lambda w:w['queue']['autoEnqueue'], '选中自动入队未保存')
+    await page.locator('#spin-target').press('Tab')
+    await expect(page.locator('#auto-enqueue')).to_have_count(0)
     await select_game(page,second)
+    assert [b['gameId'] for b in (await read_worklist(page))['queue']['pending']]==[first]
+    await enqueue_batch(page,second,1)
     await wait_worklist(page,lambda w:[b['gameId'] for b in w['queue']['pending']]==[first,second], 'FIFO 顺序错误')
-    await page.locator('#auto-enqueue').uncheck()
     await expect(page.locator(f'#queue-list [data-game-id="{second}"]')).to_contain_text('Spin 0 / 20')
     queued = page.locator(f'#queue-list [data-game-id="{second}"]')
     await expect(queued.get_by_role('button', name=re.compile('^移出队列 '))).to_be_enabled()
@@ -442,8 +449,8 @@ async def verify_conversion_display(page,touch=False):
     result = dict(status='needs_capture',stage='preflight',jobId=2,spinConfirmed=3,spinTarget=3,
                   checks={'archive':'passed','client':'passed','protocol':'failed'},message='已解码但缺少有派彩样本。',reportUrl='/api/conversion/jobs/2/report')
     info.update(captureComplete=True,canComplete=False,status='rework',conversion=result)
-    book['queue'].update(active=[],pending=[],blocked=[],current=None,next=None,retryPositions=[],
-                         verification=[dict(gameId=game_id,**result)])
+    result['gameId'] = game_id
+    book['queue'].update(active=[],pending=[],blocked=[],current=None,next=None,retryPositions=[],verification=[result])
     submitted = []
     async def worklist(route):
         if route.request.method == 'POST':
@@ -455,7 +462,9 @@ async def verify_conversion_display(page,touch=False):
     await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     await select_game(page,game_id)
     panel = page.locator('#condition-panel')
-    entry = page.locator('#selected-conditions')
+    await expect(page.locator('#selected-conditions')).to_have_count(0)
+    await page.locator('#queue-filter').select_option('verification')
+    entry = page.locator('#queue-list .condition-entry')
     trigger = entry.get_by_role('button',name='需满足条件',exact=True)
     await expect(trigger).to_have_count(1)
     await expect(panel).to_be_hidden()
@@ -470,7 +479,7 @@ async def verify_conversion_display(page,touch=False):
         await trigger.tap()
     else:
         await entry.locator('.condition-summary').hover()
-        await expect(panel).to_be_visible()
+        await expect(panel).to_be_hidden()
         await page.locator('#spin-target').hover()
         await expect(panel).to_be_hidden()
         await trigger.hover()
@@ -514,7 +523,7 @@ async def verify_conversion_display(page,touch=False):
     await expect(panel.locator('.condition-fact').filter(has_text='启动与回合协议')).to_contain_text('未通过')
     await expect(panel).to_contain_text('采集条件已达标，已归档')
     await expect(panel).to_contain_text(result['message'])
-    await expect(page.locator('#edit-status option[value=completed]')).to_have_js_property('disabled',True)
+    await expect(page.locator('#edit-status option[value=completed]')).to_have_count(0)
     bounds = await panel.evaluate("""p=>{
       const r=p.getBoundingClientRect(), b=document.querySelector('#condition-body');
       b.scrollTop=b.scrollHeight;
@@ -549,7 +558,6 @@ async def verify_conversion_display(page,touch=False):
     await expect(row).to_contain_text('归档预检待补抓')
     await row_trigger.click()
     await expect(row_trigger).to_have_attribute('aria-expanded','true')
-    await expect(trigger).to_have_attribute('aria-expanded','false')
     await expect(panel.get_by_role('link',name='查看验算报告')).to_have_attribute('href',result['reportUrl'])
     # 普通状态轮询更新已有浮层，并保留正在读取的任务与焦点。
     report_link = panel.get_by_role('link',name='查看验算报告')

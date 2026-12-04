@@ -3,6 +3,7 @@ import {createReadStream,existsSync,readFileSync} from 'node:fs';
 import {lstat,realpath} from 'node:fs/promises';
 import {dirname,isAbsolute,relative,resolve,sep} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {publicationEligibility,storedChecks} from './conversion-checks.mjs';
 
 const problem=(statusCode,message)=>Object.assign(Error(message),{statusCode});
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -73,6 +74,17 @@ export function createPublications({db,transaction,lockFile,root,manifestPath,ta
   const lock=()=>{try{lease.exec('BEGIN IMMEDIATE');return true;}catch(e){if(e.errcode===5)return false;throw e;}};
   const list=()=>db.prepare('SELECT p.*,c.game_id FROM gtt_publications p JOIN conversion_jobs c ON p.conversion_id=c.id ORDER BY p.id DESC').all();
   const update=db.prepare('UPDATE gtt_publications SET status=?,stage=?,message=?,result_json=?,finished_at=? WHERE id=?');
+  const successfulJob=db.prepare("SELECT * FROM conversion_jobs WHERE id=? AND status='success'");
+  const head=db.prepare("SELECT delivery_sha256 FROM conversion_jobs WHERE game_id=? AND status='success' ORDER BY id DESC LIMIT 1");
+  function assertEligible(game) {
+    if(!game)throw problem(409,'只有已成功转换的游戏可以发布。');
+    const artifact=JSON.parse(game.artifact_json || 'null');
+    const deliveryMode=game.delivery_mode==='manual' ? (artifact?.scope==='base_lines' ? 'base_lines' : 'manual') : game.delivery_mode;
+    const eligibility=publicationEligibility({status:game.status, deliveryMode, checks:storedChecks(game),
+      historical:head.get(game.game_id)?.delivery_sha256!==game.delivery_sha256,
+      hasDigest:/^[0-9a-f]{64}$/.test(game.delivery_sha256)});
+    if(!eligibility.allowed)throw problem(409,'当前成品的发布资格未通过。'+eligibility.blockers.join('、')+'。');
+  }
   let task,controller;
   function recover(){
     if(task||!db.prepare("SELECT 1 FROM gtt_publications WHERE status='running'").get()||!lock())return;
@@ -88,6 +100,12 @@ export function createPublications({db,transaction,lockFile,root,manifestPath,ta
   async function run(id,game,environment){
     try{
       const product=await verifiedProduct(manifestPath(game.id),game.delivery_sha256,game.game_id,game.revision,controller.signal);
+      const history=product.manifest.verification.history;
+      if(history && Object.values(history).includes('failed')) throw Error('交付清单记录了未通过的 History 分项。');
+      const current=successfulJob.get(game.id);
+      if(current?.delivery_sha256!==game.delivery_sha256 || current.revision!==game.revision)
+        throw Error('发布校验期间成品发生变化，请重新核对。');
+      assertEligible(current);
       const publish=runner||(await import('./publisher/gtt.mjs')).publishGtt;
       const result=await publish({...product,environment,signal:controller.signal,onProgress:(progress,description='')=>{
         const stage=typeof progress==='number' ? description : String(progress);
@@ -106,16 +124,14 @@ export function createPublications({db,transaction,lockFile,root,manifestPath,ta
     }finally{lease.exec('ROLLBACK');}
   }
   return {read,busy:()=>!!task,
-    start({conversionId,environmentId}){
+    start({conversionId,environmentId,deliverySha256}){
       if(!Number.isSafeInteger(conversionId)||conversionId<1)throw problem(400,'请选择成功的转换任务。');
       const target=environments().find(e=>e.id===environmentId);
       if(!target)throw problem(400,'请选择已配置的 GTT 环境。');
-      const game=db.prepare("SELECT * FROM conversion_jobs WHERE id=? AND status='success'").get(conversionId);
-      if(!game)throw problem(409,'只有已成功转换的游戏可以发布。');
-      if(game.delivery_mode==='manual' && JSON.parse(game.artifact_json || 'null')?.scope==='base_lines')
-        throw problem(409,'这份产物仅核对普通线奖，特殊玩法仍待补抓或适配。正式验收后才能发布到 GTT。');
-      if(game.delivery_mode==='manual')throw problem(409,'这份产物包含人工跳过的验证。请完成正式验收后再发布到 GTT。');
-      if(JSON.parse(game.checks_json || '{}').source_wallet==='failed')throw problem(409,'这份成品的原站钱包存在已确认差异，目前仅供本地验收。');
+      const game=successfulJob.get(conversionId);
+      assertEligible(game);
+      if(deliverySha256!==undefined && deliverySha256!==game.delivery_sha256)
+        throw problem(409,'所选成品已变化，请刷新验收与发布页面。');
       const prior=db.prepare('SELECT status FROM gtt_publications WHERE conversion_id=? AND environment_id=? ORDER BY id DESC LIMIT 1');
       recover();
       const previous=prior.get(conversionId,environmentId)?.status;

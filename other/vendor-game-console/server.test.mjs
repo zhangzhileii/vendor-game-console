@@ -79,7 +79,7 @@ async function fixture(t, overrides = {}) {
     await overrides.beforeReply?.();
     return Response.json({ code: 0, msg: null, data: entry });
   } });
-  const server = createConsole({ catalog: [row], tes: { ...actual, ...overrides.tes } });
+  const server = createConsole({requireDeviceAccount:false, catalog: [row], tes: { ...actual, ...overrides.tes } });
   const ui = await listen(t, server);
   const callbacks = await listen(t, createCallbackServer(wallets));
   return { ui, callbacks, server, actual, posts };
@@ -111,6 +111,23 @@ function received(server, path) {
     server.on('request', check);
   });
 }
+
+test('游戏总览需要工作台会话，GET 汇总及详情不会启动厂商或采集', async t => {
+  const {ui,posts}=await fixture(t);
+  const route='/api/analysis/games';
+  assert.equal((await http(ui,route)).status,403);
+  const client=await browser(ui);
+  const list=await http(ui,route,{headers:client.headers});
+  assert.equal(list.status,200);
+  assert.equal(list.json.summary.total,1);
+  assert.equal(list.json.games[0].gameId,gameId);
+  const item=await http(ui,route+'?gameId='+gameId,{headers:client.headers});
+  assert.equal(item.status,200);
+  assert.equal(item.json.archive,null);
+  assert.equal((await http(ui,route+'?gameId=not-found',{headers:client.headers})).status,404);
+  assert.equal((await http(ui,route,{method:'POST',body:{},headers:client.headers})).status,405);
+  assert.equal(posts.length,0);
+});
 
 test('工作台校验 Host、Origin 与工作区 cookie，两个浏览器各自操作自己的窗口', async t => {
   const f = await fixture(t);
@@ -199,7 +216,7 @@ test('采集接口校验本机来源与目录，公开回执仅含窗格编号�
     }
     return {ok:true};
   }};
-  ui = await listen(t,createConsole({catalog:[row],tes:{ready:true},captureWorker}));
+  ui = await listen(t,createConsole({requireDeviceAccount:false,catalog:[row],tes:{ready:true},captureWorker}));
   user = await browser(ui);
   const post = (route,body,headers=user.headers) => http(ui,'/api/capture/'+route,{method:'POST',headers,body});
   assert.equal((await post('open',cmd,{})).status,403);
@@ -233,7 +250,7 @@ test('采集接口校验本机来源与目录，公开回执仅含窗格编号�
 test('重启准备原子拒收新窗；签发中、待绑定窗和正在保存各自阻止退出，空闲才关闭录制器', async t => {
   const entered = Promise.withResolvers(), signed = Promise.withResolvers();
   let stopCount = 0, snapshot = {games:[],openWindowIds:[]}, onInspect;
-  const ui = await listen(t,createConsole({catalog:[row],tes:{ready:true,async open() {
+  const ui = await listen(t,createConsole({requireDeviceAccount:false,catalog:[row],tes:{ready:true,async open() {
     entered.resolve();
     await signed.promise;
     return {url:entry,signals:false,origins:['https://test-game.example'],recovery:'reopen'};
@@ -286,7 +303,7 @@ test('FP 工作单以原件库和活动窗口推断状态，人工覆盖和队�
     if (!captureRows) throw new Error('测试抓取来源离线');
     return captureRows;
   }};
-  const ui = await listen(t, createConsole(options));
+  const ui = await listen(t, createConsole({...options,requireDeviceAccount:false}));
   const cookie = (await browser(ui)).headers.Cookie;
   const tab = windowId(11), other = windowId(12);
   const call = (origin, tabId, body) => http(origin, '/api/worklist', {method:body?'POST':'GET',
@@ -308,9 +325,9 @@ test('FP 工作单以原件库和活动窗口推断状态，人工覆盖和队�
   await call(ui,tab,{action:'status',gameId:ids[3],status:'failed'});
   captureRows[0].open_windows=[];
   captureRows[0].windows=[];
-  const enqueue = {action:'enqueue',gameId:ids[0],quantity:10,automatic:true};
-  assert.equal((await call(ui,tab,enqueue)).json.queue.pending.length,0);
-  await call(ui,tab,{action:'auto',enabled:true});
+  const enqueue = {action:'enqueue',gameId:ids[0],quantity:10};
+  assert.equal((await call(ui,tab,{action:'auto',enabled:true})).status,409);
+  assert.equal((await call(ui,tab,{...enqueue,automatic:true})).json.queue.pending.length,0);
   await Promise.all([call(ui,tab,enqueue),call(ui,other,enqueue)]);
   snapshot = (await call(ui,tab,{action:'enqueue',gameId:ids[1],quantity:1})).json;
   assert.equal(snapshot.queue.pending.length,2);
@@ -336,7 +353,7 @@ test('FP 工作单以原件库和活动窗口推断状态，人工覆盖和队�
   await call(ui,owner);
   captureRows = null;
   // 第二个独立 HTTP 控制台读取同一数据库，模拟重启时本地录制器还未就绪的情况。
-  const nextUi = await listen(t, createConsole(options));
+  const nextUi = await listen(t, createConsole({...options,requireDeviceAccount:false}));
   t.after(() => rmSync(stateDir, {recursive:true, force:true}));
   snapshot = (await call(nextUi,owner)).json;
   assert.equal(snapshot.captureAvailable,false);

@@ -1,8 +1,9 @@
+import {createCoordination,migrateCoordination} from './coordination.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { existsSync,readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { slots, paths } from './catalog.mjs';
 
@@ -49,7 +50,7 @@ function signIPv4(url,options) {
 }
 
 // 单实例运行。永久归属、历史钱包路由和短时进程占用各自独立。
-export function createRelay({database,devices,merchants},{upstream=signIPv4,now=Date.now,pollMs=10000,replyMs=8000}={}) {
+export function createRelay({database,devices,merchants,catalogFile},{upstream=signIPv4,now=Date.now,pollMs=10000,replyMs=8000}={}) {
   if (!Array.isArray(devices) || !devices.every(validHash) || !object(merchants)) throw Error('设备或商户配置无效');
   const operators=new Set();
   for (const [id,m] of Object.entries(merchants)) {
@@ -66,7 +67,11 @@ export function createRelay({database,devices,merchants},{upstream=signIPv4,now=
     CREATE TABLE route(slot TEXT,kind TEXT,digest TEXT,device TEXT NOT NULL,PRIMARY KEY(slot,kind,digest));
     CREATE TABLE presence(device TEXT PRIMARY KEY,run TEXT NOT NULL,until_ms INTEGER NOT NULL);
     PRAGMA user_version=1; COMMIT;`);
-  else if (version!==1) throw Error('中继数据库版本不兼容');
+  else if (version!==1 && version!==2) throw Error('中继数据库版本不兼容');
+  if (version<2) migrateCoordination(db);
+  const packaged=new URL('./game-identities.json',import.meta.url);
+  const catalog=JSON.parse(readFileSync(catalogFile || (existsSync(packaged)?packaged:new URL('../tes-catalog.json',import.meta.url)),'utf8')).games;
+  const coordination=createCoordination(db,catalog,now);
   const get=d=>db.prepare('SELECT slot,rev FROM binding WHERE device=?').get(d);
   const owner=s=>db.prepare('SELECT device FROM binding WHERE slot=?').get(s)?.device;
   const destination=(slot,kind,key)=>typeof key==='string' &&
@@ -85,22 +90,32 @@ export function createRelay({database,devices,merchants},{upstream=signIPv4,now=
       if (action==='poll') db.prepare('INSERT OR REPLACE INTO presence VALUES(?,?,?)').run(d,run,now()+35000);
       else if (!live || live.run!==run || live.until_ms<=now()) missing();
       const old=get(d);
+      if (action==='acknowledge') coordination.acknowledge(d,b);
+      if (action==='inventory') coordination.inventory(d,b);
+      if (action==='profile') coordination.saveName(d,b);
+      if (action==='game-claims/change') {
+        if (b.action==='release' && ([...signing].some(x=>x.device===d) || [...pending.values()].some(x=>x.device===d)))
+          fail(409,'仍有签发或回调正在处理。');
+        coordination.change(d,b);
+      }
       if (action==='switch') {
+        if (!coordination.profile(d)) fail(409,'请先为本机命名。');
         if (b.rev!==(old?.rev||0)) fail(409,'绑定已变更，请刷新商户列表。');
         if (!has(b.slot)) fail(400,'该商户尚未配置。');
         if (owner(b.slot) && owner(b.slot)!==d) fail(409,'此商户已绑定其他电脑，包括离线电脑。');
         if ([...signing].some(x=>x.device===d) || [...pending.values()].some(x=>x.device===d)) fail(409,'正在签发或等待回调，请稍后切换。');
         db.prepare('INSERT INTO binding VALUES(?,?,1) ON CONFLICT(device) DO UPDATE SET slot=excluded.slot,rev=binding.rev+1').run(d,b.slot);
-      } else if (!old && action==='poll') {
+      } else if (!old && coordination.profile(d) && (action==='poll' || action==='profile')) {
         const free=slots.find(s=>s.mode==='normal' && has(s.id) && !owner(s.id));
         if (free) db.prepare('INSERT INTO binding VALUES(?,?,1)').run(d,free.id);
       }
       db.exec('COMMIT');
     } catch(e) { db.exec('ROLLBACK'); throw e; }
   }
-  function state(d) {
+  function state(d,since) {
     const bound=get(d);
-    return {slot:bound?.slot||'',rev:bound?.rev||0,slots:slots.map(s=>({...s,
+    return {...coordination.view(d,since),slot:bound?.slot||'',rev:bound?.rev||0,slots:slots.map(s=>({...s,
+      owner:coordination.profile(owner(s.id) || '')?.id || null,
       status:!has(s.id)?'unconfigured':bound?.slot===s.id?'mine':owner(s.id)?'occupied':'free'}))};
   }
   function flush(d) {
@@ -111,7 +126,7 @@ export function createRelay({database,devices,merchants},{upstream=signIPv4,now=
     for (const job of pending.values()) if (job.device===d && !job.sent && jobs.length<32) {
       job.sent=true; jobs.push(job.message);
     }
-    send(w.res,200,{...state(d),jobs});
+    send(w.res,200,{...state(d,w.since),jobs});
   }
   async function callback(path,b,res) {
     const slot=Object.keys(merchants).find(id=>same(b.operator_token,merchants[id].operator));
@@ -134,10 +149,10 @@ export function createRelay({database,devices,merchants},{upstream=signIPv4,now=
     send(res,200,result);
   }
   async function handle(req,res) {
-    if (req.method==='GET' && req.url==='/health') return send(res,200,{service:'tes-relay',version:1});
+    if (req.method==='GET' && req.url==='/health') return send(res,200,{service:'tes-relay',version:2});
     if (req.method!=='POST') fail(404,'无此接口');
     if (paths.includes(req.url)) return callback(req.url,await body(req),res);
-    const action=/^\/device\/(poll|switch|result|sign)$/.exec(req.url)?.[1];
+    const action=/^\/device\/(poll|switch|result|sign|profile|inventory|acknowledge|game-claims\/query|game-claims\/change)$/.exec(req.url)?.[1];
     if (!action) fail(404,'无此接口');
     const key=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'')?.[1];
     const d=key && hash(key);
@@ -147,12 +162,12 @@ export function createRelay({database,devices,merchants},{upstream=signIPv4,now=
     bind(d,run,action,b);
     if (action==='poll') {
       flush(d);
-      const w={res,timer:setTimeout(()=>flush(d),pollMs)};
+      const w={res,since:b.since,timer:setTimeout(()=>flush(d),pollMs)};
       waiting.set(d,w);
       res.once('close',()=>{if(waiting.get(d)===w){waiting.delete(d);clearTimeout(w.timer);}});
       if (b.first || [...pending.values()].some(j=>j.device===d && !j.sent)) flush(d);
-    } else if (action==='switch') {
-      flush(d); send(res,200,state(d));
+    } else if (['switch','profile','inventory','acknowledge','game-claims/query','game-claims/change'].includes(action)) {
+      send(res,200,state(d,b.since));
     } else if (action==='result') {
       const job=pending.get(b.id);
       if (!job || job.device!==d || !job.sent) fail(409,'回调已结束或归属不符');
@@ -163,6 +178,7 @@ export function createRelay({database,devices,merchants},{upstream=signIPv4,now=
       const m=merchants[b.slot];
       const {operator_player_session,game_id,lang,ip,home_page}=b.request||{};
       if (!/^[a-f0-9]{32}$/.test(operator_player_session||'') || !game_id) fail(400,'签发参数无效');
+      coordination.own(d,'tes-'+game_id,b.claimRev);
       remember(b.slot,'session',operator_player_session,d);
       const ticket={device:d}; signing.add(ticket);
       try {

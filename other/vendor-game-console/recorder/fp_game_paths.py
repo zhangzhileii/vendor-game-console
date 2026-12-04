@@ -59,6 +59,38 @@ def checked_directory(root, folder):
     return current
 
 
+def archive_directories(root):
+    """列出原件目录及 Converted 下的游戏，一律跳过暂存区和目录链接。"""
+    root = Path(root)
+    if not plain_directory(root):
+        return
+    parents = [root]
+    converted = root / 'Converted'
+    if checked_directory(root, converted):
+        parents.append(converted)
+    for parent in parents:
+        for folder in parent.iterdir():
+            if folder.name.startswith('.') or folder.name.casefold() == 'converted':
+                continue
+            if plain_directory(folder):
+                yield folder
+
+
+def named_archive(root, label):
+    """供按已知文件夹名载入本地测试材料的工具使用。两处同名时须先核对。"""
+    if not label or label.startswith('.') or Path(label).name != label:
+        raise ValueError('无效的 FP 游戏目录名。')
+    matches = [folder for folder in archive_directories(root) if folder.name == label]
+    if len(matches) > 1:
+        raise ValueError('两处存在同名 FP 归档，请核对游戏身份。')
+    if matches:
+        return matches[0]
+    missing = Path(root) / label
+    if missing.exists() or missing.is_symlink():
+        raise ValueError('FP 原件路径不是本机实际目录。')
+    return missing
+
+
 def web_origin(url):
     if not isinstance(url, str) or not url or '\\' in url or any(char.isspace() or ord(char) < 32 for char in url):
         raise ValueError('请输入有效的 HTTP 或 HTTPS 网站地址。')
@@ -148,9 +180,7 @@ def directory_for(base, game):
     label = folder_label(game)
     found = []
     if plain_directory(base):
-        for child in base.iterdir():
-            if child.name.startswith('.') or not plain_directory(child):
-                continue
+        for child in archive_directories(base):
             try:
                 old, _, _ = header(child)
             except (ValueError, OSError, KeyError, TypeError):

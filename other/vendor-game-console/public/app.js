@@ -1264,10 +1264,16 @@
       var conversionLink = document.getElementById('conversion-link');
       if (conversionLink) {
         var conversionReady = data.conversionAvailable === true;
-        conversionLink.href = conversionReady ? '/conversion.html' : '#conversion-upgrade';
-        conversionLink.target = conversionReady ? '_blank' : '_self';
-        document.getElementById('conversion-arrow').hidden = !conversionReady;
-        document.getElementById('conversion-upgrade').hidden = conversionReady;
+        document.documentElement.dataset.conversionAllowed=String(conversionReady);
+        [conversionLink,document.getElementById('history-conversion-link')].forEach(function (link) {
+          link.setAttribute('aria-disabled',String(!conversionReady));
+          if (conversionReady) {
+            link.href=link.dataset.url; link.target='_blank'; link.removeAttribute('title');
+          } else {
+            link.removeAttribute('href'); link.removeAttribute('target'); link.title='仅管理员 a-lei 可进入游戏转换台';
+          }
+        });
+        document.getElementById('conversion-arrow').hidden=!conversionReady;
       }
       catalog.clear();
       var channels = [[], [], [], []];
@@ -1388,6 +1394,7 @@
     launch:launchCaptured, command:captureCommands.submit, commandBusy:captureCommands.busy,
     pendingCommand:captureCommands.pending
   });
+  window.initGameExport(request);
   vendorStatus=window.createVendorStatus(request,function () {
     var chosen=catalog.get(gameSelect.value);
     if (chosen && !isCheck(chosen)) return chosen.id;

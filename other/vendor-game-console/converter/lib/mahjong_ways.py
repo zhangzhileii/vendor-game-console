@@ -13,6 +13,11 @@ RULES = ("/65/b4f556e71f.106b8.json", "026c26d92e0a1e2b9df86a287bf94776a3f0feace
 PAYTABLE = ("/65/b073c4f87d.ba9a6.json", "8dcead53794c2732639d0b3a1130e8e02ba9ce52e85d1572f62202e8db97ef3e")
 REELS = tuple(tuple(range(c * 6 + 1, c * 6 + 5)) for c in range(5))
 ENTRY = ("/65/index.html", "0508bd06a3e7beff8df50ec6f411a254debf39333d31b02452d3f1b5ac0582f1")
+FAMILY = "mahjong-ways-gold-cascade"
+
+
+def matches(identity, wording):
+    return identity == ('mahjong-ways','v2') and "Mahjong Ways is a 5-reel, 4-row" in wording
 
 
 def archived_openings(folder, rows, session, entry_id):
@@ -97,7 +102,7 @@ def calculate(prev, step, table):
                 ctw=float(win), tw=float(win), aw=float(win + (Decimal(str(prev["aw"])) if prev else 0)))
 
 
-def preflight(manifest, info, steps, split, output, tables):
+def preflight(manifest, info, steps, split, output, tables, *, building=False):
     from compile_engine import round_totals
     assets = {(v["path"], v.get("source_sha256")) for v in manifest["assets"]}
     sources = {(v["path"], v.get("sha256")) for v in output["rule_sources"]}
@@ -141,5 +146,44 @@ def preflight(manifest, info, steps, split, output, tables):
                   holdout_steps=len(steps)-split, free_feature_check=dict(counters))
     if prev:
         raise CaptureGap("麻将胡了末个付费局还在续转，请保存直到免费或连消结清的同局原包")
+    if building:
+        return
     raise RuleGap(f"麻将胡了已按本次 {len(audit)} 步复算盘面和派彩，含 {counters['closed_free']} 段完整免费局、"
                   f"{counters['retrigger']} 次再触发。正式转换还需同版新局及新金色位置的生成、特殊分支及原版试玩验收。")
+
+
+def compile_family(steps, info, tables, wording, split, *, directory, manifest, line_sources):
+    from emitter import audit_native_steps
+    require(matches(('mahjong-ways','v2'),wording) and 'Each additional Scatter symbol will trigger 2 more free spins' in wording,
+            '本版麻将胡了的盘面和追加免费次数原文不符。')
+    evidence = dict(rule_sources=line_sources)
+    preflight(manifest,info,steps,split,evidence,tables,building=True)
+    train = steps[:split]
+    if not any(s['st'] in (21,22) and s['nst']==1 for s in train):
+        raise CaptureGap('需要一段从触发到免费结清的同版开发回合。')
+    flags = {key:train[0][key] for key in ('pf','wid','wk','wt','imw','it')}
+    require(all(all(s.get(k)==v for k,v in flags.items()) for s in train),'本版投注选项有未适配的变化。')
+    model=dict(family=FAMILY,implementation='mahjong_ways',base_bet=20,flags=flags,
+               paytable={str(i):v for i,v in enumerate(tables[0],2)},coins=info['cs'],levels=info['ml'],
+               win_thresholds=[info['wt'][k] for k in ('mw','bw','mgw','smgw')])
+    for name, state in (('paid_reels',1),('free_reels',21)):
+        model[name]=[[dict(icons=s['orl'][col*6:col*6+6],
+                           gold=sorted(pos%6 for pos in (s['ssb'] or {}).values() if pos//6==col))
+                      for s in train if s['st']==state] for col in range(5)]
+    model['refill']=[[[icon, int(i in s['rs']['rnss'][col])] for s in train if s['st'] in (4,22)
+                      for i,icon in enumerate(s['rs']['rns'][col])] for col in range(5)]
+    if not all(model['refill']):
+        raise CaptureGap('部分轴还没有可用于独立生成的实际补位样本。')
+    features={'中奖金色变 Wild':lambda s: s['rl']!=s['orl'],
+              '免费触发':lambda s:s['st']<21 and bool(s.get('fs')),
+              '免费中再触发':lambda s:s['st']>=21 and bool(s['fs']['nosa']),
+              '五枚 Scatter 的额外次数':lambda s:s['sc']==5 and bool(s.get('fs')) and s['fs']['nosa']>0}
+    examples={key:[] for key in features}
+    round_id=0
+    for s in steps:
+        round_id+=s['st']==1
+        for key,hit in features.items():
+            if hit(s) and (not examples[key] or examples[key][-1]!=round_id):
+                examples[key].append(round_id)
+    model['feature_inventory']=dict(declared=list(features),examples=examples,rules_sha256=[RULES[1]])
+    return model,audit_native_steps(model,steps,split)

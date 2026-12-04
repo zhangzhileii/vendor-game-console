@@ -7,11 +7,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fp_protocol_evidence import ProtocolEvidence
+from fp_game_paths import named_archive
 from pg_player_selection import SELECTION, SPIN
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT/'game/fp/PG-少林足球'
+GAME = named_archive(ROOT/'game/fp','PG-少林足球')
 FOUR = 'da30560bd79b4b21a7f50fe84f0883d9'
 TWELVE = 'f59e97be5e7a4579bdf0e22e57b68a9b'
 

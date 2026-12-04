@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from fp_protocol_evidence import ProtocolEvidence
+from fp_game_paths import named_archive
 from fp_spin_driver import SpinDriver, WindowState
 from fp_workspace_capture import launch_gateway
 
@@ -59,7 +60,7 @@ class SharedStartup(unittest.TestCase):
             self.assertFalse(launch_gateway({**row,**item},True))
 
     def test_archived_mask_1385_stayed_on_gateway(self):
-        file=Path(__file__).resolve().parents[1]/'game'/'fp'/'PG-假面嘉年华'/'manifest.json'
+        file=named_archive(Path(__file__).resolve().parents[1]/'game/fp','PG-假面嘉年华')/'manifest.json'
         if not file.exists():self.skipTest('本机无 #1385 原件')
         rows=[r for r in json.loads(file.read_bytes())['rows'] if r.get('fp_batch_id')=='5c46ab46e6a14cbc808130d0059c93a9']
         self.assertEqual(len(rows),2)

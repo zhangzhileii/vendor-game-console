@@ -23,6 +23,7 @@ async def run():
 
     async def dispatch(request_id, method, params):
         try:
+            account = params.pop('deviceAccount', None) if method in ('workspace', 'open') else None
             if method == 'list' and params in ({}, {'inspectWindows': True}):
                 with runtime.MANAGER_LOCK:
                     active = [cap.snapshot(include_rows=False) for cap in runtime.SESSIONS.values()]
@@ -32,6 +33,7 @@ async def run():
                     if not at_workspace(page, ORIGIN):
                         raise ValueError('录制页面尚未就绪，暂时无法核实已开窗游戏。')
                     cards = await page.evaluate("""() => {
+                        if (document.getElementById('device-login-form')) return [];
                         if (document.documentElement.dataset.windowsRestored !== 'true') return null;
                         return Array.from(document.querySelectorAll('article.game-window[data-game-id^="tes-"]'),
                             node => ({id: node.dataset.windowId, gameId: node.dataset.gameId,
@@ -49,14 +51,14 @@ async def run():
             elif method == 'refresh':
                 result = await browser.refresh(params)
             elif method == 'workspace' and not params:
-                result = await browser.open()
+                result = await browser.open(account=account)
             elif method == 'workspace' and set(params) == {'gameId'} and isinstance(params['gameId'], str):
-                result = await browser.open(focus_game=params['gameId'])
+                result = await browser.open(focus_game=params['gameId'], account=account)
             elif method == 'open':
                 _, command = workspace_command(params)
                 if not command:
                     raise ValueError('需要明确的游戏或队列开窗指令。')
-                result = await browser.open(command=command)
+                result = await browser.open(command=command, account=account)
                 if not result.get('ok'):
                     reply(request_id, error={'code': result.get('code', 'unavailable'),
                                              'message': result.get('message') or '窗口暂时无法打开。'})

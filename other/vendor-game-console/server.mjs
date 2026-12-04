@@ -2,29 +2,37 @@ import http from 'node:http';
 import {archiveStatus, startArchiveChecks} from './archive-recheck.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { launchIssue } from './tes.mjs';
 import { createMerchantProfiles } from './merchant-profiles.mjs';
+import {createGameExport} from './game-export.mjs';
+import {createMachineAccount} from './machine-account.mjs';
+import {createDeviceQueue} from './device-queue.mjs';
 import { createWorklist } from './worklist.mjs';
 import { createGameLogos } from './game-logos.mjs';
 import { createVendorConnection } from './vendor-connection.mjs';
 import { captureCommand, captureReceipt, createCaptureWorker } from './capture-worker.mjs';
+import { buildGameOverview } from './analysis-overview.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const assets = new Map(Object.entries({
   '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'],
   '/app.js': ['app.js', 'text/javascript'], '/planner.js': ['planner.js', 'text/javascript'],
+  '/field-help.js':['field-help.js','text/javascript'],
+  '/device-login.js':['device-login.js','text/javascript'],
   '/vendor-status.js': ['vendor-status.js','text/javascript'],
   '/capture-commands.js': ['capture-commands.js','text/javascript'], '/check.html': ['check.html', 'text/html'],
   '/check.css': ['check.css', 'text/css'], '/check.js': ['check.js', 'text/javascript'],
   '/conversion.html':['conversion.html','text/html'], '/conversion.css':['conversion.css','text/css'],
   '/conversion.js':['conversion.js','text/javascript'],
+  '/game-overview.js':['game-overview.js','text/javascript'],
   '/acceptance.js':['acceptance.js','text/javascript'],
   '/publication.js':['publication.js','text/javascript'],
+  '/game-export.js':['game-export.js','text/javascript'],
   '/game-cover.js':['game-cover.js','text/javascript'], '/game-cover.css':['game-cover.css','text/css'],
 }));
 const selfCheck = { id: 'connection-check', name: '窗口连接自检', provider: '本机',
@@ -57,7 +65,7 @@ async function bodyOf(request, limit) {
   throw problem(400, '请求格式无效。');
 }
 
-export function createConsole({catalog, tes, vendorConnection, merchants, stateDir, readCaptureGames, captureWorker, recorderOptions, conversionOptions={}, publicationOptions={}, readRounds=()=>null, readGameRounds, walletClosed=()=>false, withUnsettledRejection, logos = createGameLogos()}) {
+export function createConsole({requireDeviceAccount=true,machineAccount,catalog, tes, vendorConnection, merchants, stateDir, readCaptureGames, captureWorker, recorderOptions, conversionOptions={}, publicationOptions={}, readRounds=()=>null, readGameRounds, walletClosed=()=>false, withUnsettledRejection, logos = createGameLogos()}) {
   const games = catalog.map(row => ({...row, id:'tes-' + row.externalId, provider:'FP / ' + row.brand,
     mode:'vendor', recovery:'reopen', signals:false, renew:true, logoUrl:logos.urlFor('tes-'+row.externalId),
     brandLogoUrl:logos.urlForBrand?.(row.brand) || null}));
@@ -97,7 +105,10 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
     lastGames = rows;
     return lastGames;
   }
-  const worklist = createWorklist(gamesById.keys(), {stateDir,captureReader:captureGames,readRounds,walletClosed,withUnsettledRejection,merchantMode:merchants?.modeFor,
+  if (stateDir && merchants?.coordination) mkdirSync(stateDir,{recursive:true});
+  const deviceQueue=merchants?.coordination && createDeviceQueue(merchants.coordination,stateDir);
+  const claimed=(ids,fn)=>deviceQueue ? deviceQueue.run(ids,fn) : fn();
+  const worklist = createWorklist(gamesById.keys(), {stateDir,deviceQueue,captureReader:captureGames,readRounds,walletClosed,withUnsettledRejection,merchantMode:merchants?.modeFor,
     matchesArchivedSettlement:merchants?.matchesArchivedSettlement,
     setupRestored(id,since) {
       const state=vendor.read();
@@ -107,10 +118,24 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
       (slot.pending || slot.mountUntil > Date.now()))
       .map(([id,slot])=>({id,gameId:slot.gameId}))});
   const archiveRoot=recorderOptions?.env?.FP_CAPTURE_ROOT || process.env.FP_CAPTURE_ROOT || path.join(root,'game','fp');
+  const gameExport=createGameExport(root,archiveRoot,recorderOptions?.python);
   const conversions=worklist.conversions({games:gamesById,readGameRounds,readRounds,
     archiveRoot,completedDir:path.join(root,'completed'),autoAllowed:()=>!preparing && !prepared,...conversionOptions});
   const publications=worklist.publications({root,manifestPath:conversions.manifestPath,...publicationOptions});
+  function syncClaims() {
+    if (!deviceQueue || preparing || prepared) return;
+    return deviceQueue.reconcile(()=>{
+      if (vendor.busy() || inFlight || preparing || justHandedOff()) return null;
+      const demand=worklist.claimDemand();
+      if (!demand) return null;
+      for (const s of windows.values()) if (gamesById.has(s.gameId) && (!s.closed || !s.walletClosed) && !demand.has(s.gameId))
+        demand.set(s.gameId,0);
+      for (const id of merchants?.unclosedGames?.() || []) if (!demand.has(id)) demand.set(id,0);
+      return demand;
+    });
+  }
   function withArchives(data) {
+    if (deviceQueue?.enabled()) { void syncClaims(); data.deviceQueue=deviceQueue.view(); }
     if (readGameRounds) {
       for (const [gameId,rounds] of readGameRounds(data.spinWalletStart || 0)) {
         const game = data.games['tes-'+gameId];
@@ -120,23 +145,86 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
     return {...data,archiveGameIds:(lastGames || []).filter(row => row.available && row.session_count > 0)
       .map(row => row.game_id)};
   }
+  const sessionKey=randomBytes(32);
+  function signature(cookie,profile) {
+    return createHmac('sha256',sessionKey).update(JSON.stringify([cookie,profile.id,profile.name,profile.rev])).digest('hex');
+  }
+  function confirmSession(res,cookie,profile) {
+    res.setHeader('Set-Cookie','fp_account='+signature(cookie,profile)+'; Path=/; HttpOnly; SameSite=Strict');
+  }
+  function accountName(value) {
+    const name=typeof value==='string' ? value.normalize('NFKC').trim() : '';
+    if (!name || [...name].length>32 || /[\p{Cc}\p{Cf}]/u.test(name))
+      throw problem(400,'设备账号须为 1 至 32 个可见字符。');
+    return name;
+  }
   const handle = async (req, res) => {
     const port = req.socket.localPort;
     const host = req.headers.host;
     if (host !== '127.0.0.1:' + port && host !== 'localhost:' + port) throw problem(403, '工作台只接受本机访问。');
     const origin = 'http://' + host;
+    const cookie = (req.headers.cookie || '').split(';').map(part => part.trim())
+      .find(part => /^fp_workspace=[a-f0-9]{32}$/.test(part))?.slice('fp_workspace='.length);
+    const snapshot=merchants?.coordination?.snapshot();
+    const profile=snapshot?.profile;
+    const token=(req.headers.cookie || '').match(/(?:^|;\s*)fp_account=([a-f0-9]{64})(?:;|$)/)?.[1];
+    const signedIn=!requireDeviceAccount || !!(cookie && token && profile?.id && profile.name &&
+      timingSafeEqual(Buffer.from(token,'hex'),Buffer.from(signature(cookie,profile),'hex')));
+    const admin=!requireDeviceAccount || (signedIn && snapshot?.online && profile?.name==='a-lei');
+    const route=req.url.split('?')[0];
+    if (route==='/api/device-account') {
+      if (req.method==='GET') {
+        if (!cookie) res.setHeader('Set-Cookie','fp_workspace='+mint()+'; Path=/; HttpOnly; SameSite=Strict');
+        const canRestore=!!(snapshot?.online && profile?.name && await machineAccount?.matches(profile.id));
+        return json(res,200,{ready:!!snapshot?.online,signedIn,canRestore});
+      }
+      if (req.method!=='POST') throw problem(405,'请求方式无效。');
+      if (!cookie || req.headers.origin!==origin) throw problem(403,'请从本机工作台输入设备账号。');
+      if (!snapshot?.online) throw problem(503,'正在等待 GTT 核对设备账号。',true);
+      const input=await bodyOf(req,512);
+      const restore=input.restore===true;
+      if (restore && (!profile?.name || !await machineAccount?.matches(profile.id)))
+        throw problem(403,'未找到与当前 GTT 设备匹配的本机绑定。');
+      const name=restore ? profile.name : accountName(input.name);
+      if (profile?.name && profile.name!==name) throw problem(409,'账号与本机已登记的设备账号不一致。');
+      if (!profile?.name) {
+        if (name.toLowerCase()==='a-lei') throw problem(403,'管理员账号仅供已登记的管理员设备使用。');
+        await merchants.saveProfile({name,rev:profile?.rev || 0});
+      }
+      const confirmed=merchants.coordination.snapshot();
+      if (!confirmed.online || !confirmed.profile?.id || confirmed.profile.name!==name || (restore && confirmed.profile.id!==profile.id))
+        throw problem(503,'尚未确认设备账号，请重试。',true);
+      if (machineAccount && !restore) {
+        try { await machineAccount.save(confirmed.profile.id); }
+        catch { throw problem(503,'无法在 Windows 保存本机绑定，请检查实例目录权限后重试。',true); }
+      }
+      const latest=merchants.coordination.snapshot();
+      if (!latest.online || latest.profile?.id!==confirmed.profile.id || latest.profile?.rev!==confirmed.profile.rev)
+        throw problem(409,'设备登记已变化，请重新核对。');
+      confirmSession(res,cookie,latest.profile);
+      return json(res,200,{name});
+    }
+    const adminApi=/^\/api\/(?:conversion|publication|archive-recheck|analysis)(?:\/|$)/.test(route);
+    if (adminApi && !admin) throw problem(signedIn?403:401,signedIn?'仅管理员 a-lei 可使用转换台，请核对设备账号与连接状态。':'请先输入设备账号。');
+    // 启动器需要在登录前唤起工作台，并在升级前核对录制器是否已保存。
+    const maintenance=['/api/catalog','/api/capture/workspace','/api/capture/status','/api/capture/refresh','/api/capture/prepare-restart'];
+    const observation=req.method==='GET' && ['/api/worklist','/api/game-messages'].includes(route);
+    if (!signedIn && route.startsWith('/api/') && !maintenance.includes(route) && !observation) throw problem(401,'请先输入设备账号。');
     if (await logos.serve(req,res)) return;
-    if (req.method === 'GET' && assets.has(req.url)) {
-      const [file, type] = assets.get(req.url);
+    if (req.method === 'GET' && assets.has(route)) {
+      let [file, type] = assets.get(route);
+      let status=200;
+      if (file==='index.html' || file==='conversion.html') {
+        if (!signedIn) { file='device-login.html'; status=401; }
+        else if (file==='conversion.html' && !admin) { file='conversion-denied.html'; status=403; }
+      }
       const framePolicy = file === 'check.html' ? "'self'" : "'none'";
-      res.writeHead(200, {'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
+      res.writeHead(status, {'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
         'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
         'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self' https:; frame-ancestors " + framePolicy + "; base-uri 'none'; form-action 'self'"});
       res.end(readFileSync(path.join(root, 'public', file)));
       return;
     }
-    const cookie = (req.headers.cookie || '').split(';').map(part => part.trim())
-      .find(part => /^fp_workspace=[a-f0-9]{32}$/.test(part))?.slice('fp_workspace='.length);
     if (req.method === 'GET' && req.url === '/api/catalog') {
       if (logos.refresh?.()) {
         for (const game of games) {
@@ -145,14 +233,48 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
         }
       }
       if (!cookie) res.setHeader('Set-Cookie', 'fp_workspace=' + mint() + '; Path=/; HttpOnly; SameSite=Strict');
-      json(res, 200, {games:[...games, selfCheck], maxWindows:worklist.getLimit(), loadConcurrency:worklist.getLoadConcurrency(), conversionAvailable:true,
+      json(res, 200, {games:[...games, selfCheck], maxWindows:worklist.getLimit(), loadConcurrency:worklist.getLoadConcurrency(), conversionAvailable:!!admin,
         warning: tes.ready || merchants?.fixed ? '' : '已载入 FP 官方目录。接入独立测试商户后可启动游戏，窗口连接自检可直接使用。'});
       return;
+    }
+    if (route==='/api/capture/game-export') {
+      if (!cookie || (req.method!=='GET' || req.headers.origin) && req.headers.origin!==origin)
+        throw problem(403,'请从本机工作台导出游戏。');
+      if (req.method==='GET') return json(res,200,gameExport.read());
+      if (req.method!=='POST') throw problem(405,'请求方式无效。');
+      const input=await bodyOf(req,16384);
+      if (preparing || prepared) throw problem(409,'工作台正在更新，请稍后导出。');
+      const job=gameExport.start(input.destination,profile?.name || '本机');
+      return json(res,202,job);
     }
     if (req.url === '/api/archive-recheck') {
       if (req.method !== 'GET') throw problem(405,'仅支持读取归档复验。');
       if (!cookie || (req.headers.origin && req.headers.origin !== origin)) throw problem(403,'请从本机工作台查看复验。');
       return json(res,200,archiveStatus(stateDir));
+    }
+    if (req.url === '/api/analysis/games' || req.url.startsWith('/api/analysis/games?')) {
+      if (req.method !== 'GET') throw problem(405,'仅支持读取游戏总览。');
+      if (!cookie || (req.headers.origin && req.headers.origin !== origin)) throw problem(403,'请从本机工作台查看游戏总览。');
+      const gameId = new URL(req.url,origin).searchParams.get('gameId');
+      if (gameId !== null && !gameId) throw problem(400,'请选择游戏。');
+      const data=buildGameOverview({archive:stateDir ? archiveStatus(stateDir) : {}, conversion:conversions.overview(),
+        catalog:games, capture:gameId ? {} : worklist.overview(), gameId});
+      if (!data) throw problem(404,'游戏不存在。');
+      return json(res,200,data);
+    }
+    if (req.url==='/api/device-profile' && merchants?.saveProfile) {
+      if (!cookie || req.headers.origin!==origin) throw problem(403,'请从本机工作台操作。');
+      if (req.method!=='POST') throw problem(405,'请求方式无效。');
+      const input=await bodyOf(req,512);
+      const name=accountName(input.name);
+      if (!snapshot?.online || !profile?.name) throw problem(409,'请先核对本机已登记的账号。');
+      if (name!==profile.name && (profile.name==='a-lei' || name.toLowerCase()==='a-lei'))
+        throw problem(403,'管理员账号已绑定设备，不能通过改名转移。');
+      const data=await merchants.saveProfile({name,rev:input.rev});
+      const updated=merchants.coordination.snapshot().profile;
+      if (updated?.name!==name) throw problem(409,'设备账号已变化，请重新核对。');
+      confirmSession(res,cookie,updated);
+      return json(res,200,data);
     }
     if (req.url === '/api/merchant-profile' && merchants) {
       if (req.method !== 'POST') throw problem(405,'请求方式无效。');
@@ -180,7 +302,7 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
           throw problem(400,'请选择游戏目录中的一款游戏再连接厂商。');
         merchants?.checkReady?.();
         if (!tes.ready) throw problem(503,'请先配置 TES 测试商户和本地测试钱包。');
-        return json(res,202,vendor.start(input.operationId,tes,gamesById.get(input.gameId),req.socket.remoteAddress));
+        return json(res,202,await claimed([input.gameId],()=>vendor.start(input.operationId,tes,gamesById.get(input.gameId),req.socket.remoteAddress)));
       } finally { leave(); }
     }
     if(req.url==='/api/conversion/history'){
@@ -270,6 +392,7 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
       if (prepared) return json(res,200,{ok:true});
       if (vendor.busy()) throw problem(409,'正在连接厂商，请等待本次连接操作结束后再重启。');
       if(conversions.busy()||publications.busy())throw problem(409,'正在转换或发布游戏，请等待当前任务结束后再重启。');
+      if (gameExport.busy()) throw problem(409,'请先完成或取消当前游戏目录导出，再重启工作台。');
       if (preparing || inFlight || justHandedOff()) throw problem(409,'已有开窗、签发或保存操作正在执行。');
       preparing = true;
       try {
@@ -306,11 +429,16 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
         if (!command && Object.keys(input).length && !(Object.keys(input).length === 1 && gamesById.has(input.gameId)))
           throw problem(400,'请选择要定位的目录游戏。');
         if (command) {
-          const receipt = captureReceipt(await worker.request('open',command),command);
+          if (deviceQueue) {
+            const game=command.gameId || worklist.batchGame(command.batchId);
+            if (!game) throw problem(409,'批次已变化，请刷新队列。');
+            await claimed([game],()=>{});
+          }
+          const receipt = captureReceipt(await worker.request('open',requireDeviceAccount ? {...command,deviceAccount:profile.name} : command),command);
           rememberWindows(receipt.windowIds);
           return json(res,200,receipt);
         }
-        const result = await worker.request('workspace',input);
+        const result = await worker.request('workspace',requireDeviceAccount && signedIn ? {...input,deviceAccount:profile.name} : input);
         if (!result?.ok) throw problem(503,'暂时无法打开录制工作台。',true);
         return json(res,200,{ok:true});
       } finally { leave(); }
@@ -397,6 +525,9 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
       const game = gamesById.get(gameId);
       if (!check && !game) throw problem(404, '游戏未列入 FP 目录。');
       if (action !== 'launch' && !idPattern.test(operationId ?? '')) throw problem(400, '恢复请求编号无效。');
+      if (!check && deviceQueue) await claimed([gameId],()=>{});
+      slot=windows.get(id);
+      if (slot && (slot.closed || slot.owner!==cookie || slot.tab!==tab || slot.gameId!==gameId)) throw problem(409,'窗位已变化，请刷新。');
       if (!slot) {
         if (action !== 'launch') throw problem(410, '服务中已无原窗口，请重新开窗。');
         const active = [...windows.values()].filter(s => s.owner === cookie && s.tab === tab && !s.closed);
@@ -452,6 +583,13 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
     }
     json(res, known ? error.statusCode : 500, body);
   }); });
+  let claimRefresh=null;
+  const claimTimer=deviceQueue && setInterval(()=>{
+    if (claimRefresh || preparing || prepared || !merchants.coordination.snapshot().online || !merchants.coordination.snapshot().profile?.name) return;
+    claimRefresh=Promise.resolve().then(()=>worklist.refreshClaimObservation()).then(syncClaims)
+      .catch(()=>{}).finally(()=>{claimRefresh=null;});
+  },5000);
+  claimTimer?.unref();
   const timer = setInterval(() => {
     const now = Date.now();
     for (const [id, slot] of windows) {
@@ -468,8 +606,9 @@ export function createConsole({catalog, tes, vendorConnection, merchants, stateD
   server.shutdownCapture = () => worker.close();
   server.once('close', () => {
     clearInterval(timer);
+    clearInterval(claimTimer);
     clearTimeout(unlockTimer);
-    Promise.allSettled([conversions.close(),publications.close()]).then(()=>worklist.dispose()).catch(()=>console.error('工作单未正常关闭。'));
+    Promise.allSettled([conversions.close(),publications.close(),Promise.resolve(claimRefresh).then(()=>deviceQueue?.close())]).then(()=>worklist.dispose()).catch(()=>console.error('工作单未正常关闭。'));
     worker.close().catch(()=>console.error('本地录制器尚未确认保存并退出。'));
   });
   return server;
@@ -502,7 +641,7 @@ async function main() {
   const catalog = JSON.parse(readFileSync(path.join(root,'tes-catalog.json'),'utf8')).games;
   const uiPort = Number(env.FP_CONSOLE_PORT || 18118);
   const callbackPort = Number(env.FP_CALLBACK_PORT || 18119);
-  const ui = createConsole({catalog,merchants,tes:merchants.tes,vendorConnection:merchants.vendorConnection,
+  const ui = createConsole({catalog,merchants,machineAccount:process.platform==='win32' ? createMachineAccount(path.join(root,'instance')) : null,tes:merchants.tes,vendorConnection:merchants.vendorConnection,
     readRounds:merchants.readRounds,readGameRounds:merchants.readGameRounds,walletClosed:merchants.walletClosed,
     withUnsettledRejection:merchants.withUnsettledRejection,stateDir:path.join(root,'instance','worklist')});
   const callback = createCallbackServer(merchants);

@@ -123,7 +123,10 @@ async def exercise(ui,cdp,root):
             await normal.goto(ui)
             await select(normal,PG)
             await expect(normal.locator('#start-next')).to_be_disabled()
-            await normal.locator('#edit-status').select_option('failed')
+            # 按升级前的状态初始化，继续验证首次就绪后的旧标记清理。
+            result=await normal.request.post(ui+'/api/worklist',headers={'Origin':ui},
+                data=dict(action='status',gameId=PG,status='failed'))
+            assert result.ok,await result.text()
             await game_state(normal,PG,lambda s:s['status']=='failed')
             async with normal.expect_response(lambda r:urlsplit(r.url).path=='/api/capture/open',timeout=30000) as issued:
                 first_batch=await enqueue(normal,PG,2)

@@ -18,6 +18,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"recorder"))
 import fp_adapter_snapshot as snapshots
+from fp_game_paths import archive_directories
 import run
 import incremental
 import product_store as store
@@ -271,7 +272,7 @@ def scan(args, root=WORKSPACE):
     publish()
     todo, seen = [], set()
     inventory = wallet_inventory(root)
-    for folder in sorted((root/"game/fp").glob("PG-*")):
+    for folder in sorted(f for f in archive_directories(root/"game/fp") if f.name.startswith("PG-")):
         row = None
         try:
             raw = _file_bytes(folder/"manifest.json",MAX_INDEX)

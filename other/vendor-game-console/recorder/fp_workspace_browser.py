@@ -551,7 +551,7 @@ class WorkspaceBrowser:
             self.recent_refresh = {**recent, **{i['id']:now for i in command['windows']}}
             return {'ok': True}
 
-    async def open(self, game_id=None, command=None, focus_game=None):
+    async def open(self, game_id=None, command=None, focus_game=None, account=None):
         from fp_workspace_capture import attach_workspace
         async with self.gate:
             reused = self.page is not None and not self.page.is_closed()
@@ -573,11 +573,17 @@ class WorkspaceBrowser:
                     page.on('crash', lambda _: asyncio.create_task(self.closed(page,'renderer_crashed')))
                     self.browser.on('disconnected', lambda _: asyncio.create_task(self.closed(page,'browser_disconnected')))
                     await page.goto(ORIGIN + '/', wait_until='domcontentloaded', timeout=12000)
-                    await page.locator('#game:not([disabled])').wait_for(timeout=8000)
+                    await page.locator('#game:not([disabled]), #device-login-form').first.wait_for(timeout=12000)
                 except Exception:
                     await self.release()
                     raise
             page = self.page
+            if await page.locator('#device-login-form').count():
+                if account and os.name != 'nt':
+                    await page.locator('#account-name').fill(account)
+                    await page.locator('#device-login-form button').click(timeout=12000)
+                if command or focus_game:
+                    await page.locator('#game:not([disabled])').wait_for(timeout=15000)
             if focus_game is not None:
                 found = await page.evaluate("""([origin, id]) => location.origin === origin &&
                     location.pathname === '/' && typeof window.__fpFocusCaptureGame === 'function' &&

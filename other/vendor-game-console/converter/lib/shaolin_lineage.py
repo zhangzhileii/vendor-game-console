@@ -38,14 +38,24 @@ def allowed_ancestors(conn, game, current_window, expected_family=None):
     raise CaptureGap("同族原窗位的前序关系断开，不能将其纳入独立验证。")
 
 
-def job_recordings(folder, game, job, expected_family=None):
-    """在挑选验收盘面前限定原票。其他批次仍可按原有同版校验补静态资源。"""
+def worklist_database(folder):
+    """两种原件位置均使用所属工作台的固定账本。"""
     folder = Path(folder).resolve()
     if folder.is_file():
         folder = folder.parent
-    if (not expected_family and not str(job).isdigit()) or folder.parent.name != 'fp' or folder.parent.parent.name != 'game':
+    base = folder.parent
+    if base.name == 'Converted':
+        base = base.parent
+    if base.name != 'fp' or base.parent.name != 'game':
         return None
-    database = folder.parents[2] / 'instance/worklist/worklist.sqlite'
+    return base.parent.parent / 'instance/worklist/worklist.sqlite'
+
+
+def job_recordings(folder, game, job, expected_family=None):
+    """在挑选验收盘面前限定原票。其他批次仍可按原有同版校验补静态资源。"""
+    database = worklist_database(folder)
+    if database is None or (not expected_family and not str(job).isdigit()):
+        return None
     if not database.is_file():
         if expected_family:
             raise CaptureGap("缺少核验原票的工作台账。")
@@ -79,12 +89,9 @@ def job_recordings(folder, game, job, expected_family=None):
 
 
 def eligible_family(folder,game,window,job,expected_family=None):
-    folder=Path(folder).resolve()
-    if folder.is_file():
-        folder=folder.parent
-    if folder.parent.name!="fp" or folder.parent.parent.name!="game":
+    database = worklist_database(folder)
+    if database is None:
         raise CaptureGap("独立来源需要工作台管理的 FP 归档及同套工作台的原窗票据。")
-    database=folder.parents[2]/'instance/worklist/worklist.sqlite'
     if not database.is_file():
         raise CaptureGap("缺少可核对原窗关系的工作台账，无法使用第二份开发原件。")
     conn=sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)

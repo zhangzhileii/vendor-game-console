@@ -3,9 +3,9 @@ window.createGamePlanner = function (workspace) {
   'use strict';
   function byId(id) { return document.getElementById(id); }
   var brand = byId('brand'), game = byId('game'), query = byId('game-search');
-  var filter = byId('status-filter'), editor = byId('edit-status'), auto = byId('auto-enqueue');
+  var filter = byId('status-filter'), editor = byId('edit-status');
   var browse = byId('browse-results'), results = byId('catalog-results'), list = byId('result-list');
-  var preview = byId('logo-preview'), note = byId('planner-notice');
+  var note = byId('planner-notice');
   var spinTarget = byId('spin-target'), entryInput = byId('entry-seconds'), timeoutInput = byId('no-spin-seconds'), retriesInput = byId('spin-retries');
   var spinMode = byId('spin-mode');
   var loadInput = byId('load-concurrency');
@@ -14,10 +14,10 @@ window.createGamePlanner = function (workspace) {
   catch (_) { /* 工作台仍从服务端读取共享设置。 */ }
   var resumeGroup=byId('resume-group'), resumeOptionsKey='';
   var numericInputs = [spinTarget,loadInput,entryInput,timeoutInput,retriesInput], settingWrites = new Map();
-  var labels = {unseen:'未抓', recording:'进行中', not_entered:'未进入游戏', unmet:'未达标', failed:'失败', needs_adapter:'待适配',rework:'返工', success:'成功', completed:'已完成'};
+  var labels = {unseen:'未抓', recording:'进行中', not_entered:'未进入游戏', unmet:'未达标', failed:'失败', needs_adapter:'待适配',rework:'返工', success:'采集已归档', completed:'本组转换已生成'};
   var statusMarks = {unseen:'⚪', recording:'🔵', not_entered:'🔶', unmet:'🟠', failed:'❌',needs_adapter:'🔧', rework:'↩', success:'✅', completed:'🏁'};
   var order = ['unseen', 'recording', 'unmet', 'not_entered', 'failed', 'needs_adapter','rework', 'success', 'completed'];
-  var book = null, matches = [], firstCatalog = true, visibleCount = 24, updating = 0;
+  var book = null, matches = [], firstCatalog = true, updating = 0;
   var revision = 0, reading = false, refreshQueued = false, polling = false, launching = false;
   var mutations = Promise.resolve(), statusesKey = '', queueKey = '', windowsKey = '', occupiedCount = 0;
   var queuePhases = new Map(), pendingGameIds = new Set(), queueLabels = {pending:'已入队', active:'已启动', blocked:'待重试'};
@@ -37,6 +37,24 @@ window.createGamePlanner = function (workspace) {
     if (item && !workspace.isCheck(item)) host.appendChild(window.gameCover.create(item));
   }
 
+  var deviceFilter=byId('device-filter');
+  function deviceState(id) {
+    var q=book && book.deviceQueue;
+    if (!q) return null;
+    var g=q.games[id];
+    if (!g) {
+      var local=book.games[id];
+      var holding=local && (local.queueThrough || local.openCount);
+      return {free:q.available && !holding,text:!q.available?'设备归属待核对':holding?'本机队列待同步':'可加入队列'};
+    }
+    if (g.conflict) return {text:g.name+' · 旧队列冲突'};
+    var text=g.name+' · '+(!q.online || !g.online?'离线，状态待核对':g.windows?'开窗中 · '+g.windows+' 窗':'排队中');
+    return {mine:g.mine,other:!g.mine,open:q.online && g.online && g.windows>0,text:text};
+  }
+  function blocked(id) {
+    var q=book && book.deviceQueue;
+    return q && (!q.available || q.games[id] && !q.games[id].mine);
+  }
   function statusOf(item) {
     var info = book && book.games[item.id];
     return info ? info.status : (book ? 'unseen' : '');
@@ -49,11 +67,9 @@ window.createGamePlanner = function (workspace) {
     option.setAttribute('aria-label', label);
     return option;
   }
-  [filter, editor].forEach(function (select) {
-    select.add(new Option(labels.unmet, 'unmet'), select.querySelector('option[value="failed"]'));
-    Array.prototype.forEach.call(select.options, function (option) {
-      if (labels[option.value]) formatStatusOption(option, option.value, labels[option.value]);
-    });
+  filter.add(new Option(labels.unmet, 'unmet'), filter.querySelector('option[value="failed"]'));
+  Array.prototype.forEach.call(filter.options, function (option) {
+    if (labels[option.value]) formatStatusOption(option, option.value, labels[option.value]);
   });
   filter.add(new Option('从未实际抓取','never_captured'),filter.querySelector('option[value="unseen"]'));
   function node(tag, className, text) {
@@ -74,7 +90,7 @@ window.createGamePlanner = function (workspace) {
     var info = book && book.games[item.id] || {};
     var spins = check ? '' : ' · 本轮累计 Spin ' + (info.spinCount || 0);
     if (info.spinTarget > 0) spins += ' · 本批 ' + (info.spinConfirmed || 0) + '/' + info.spinTarget;
-    return formatStatusOption(option, status, label + (mark ? '【' + mark + '】' : '') + titleOf(item) + spins);
+    return formatStatusOption(option, status, label + (mark ? '【' + mark + '】' : '') + titleOf(item) + (deviceState(item.id)?' · '+deviceState(item.id).text:'') + spins);
   }
   function choosingCatalogOption() {
     var active = document.activeElement;
@@ -87,7 +103,7 @@ window.createGamePlanner = function (workspace) {
     if (!optionsPending || choosingCatalogOption()) return;
     optionsPending = false;
     updateBrands();
-    filterGames(false);
+    filterGames();
   }
   function updateQueueMarks(queue) {
     var previous = queuePhases;
@@ -138,13 +154,14 @@ window.createGamePlanner = function (workspace) {
     brand.value = firstCatalog && counts.has('PG') ? 'PG' : (counts.has(selected) ? selected : '');
     if (catalog.size) firstCatalog = false;
   }
-  function filterGames(resetPage) {
+  function filterGames() {
     var previous = game.value, search = query.value.trim().toLowerCase(), total = 0;
     var groups = order.concat('check').map(function () { return []; }), hidden = [], managed = document.documentElement.dataset.fpCapture === 'active';
     catalog.forEach(function (item) {
       var check = workspace.isCheck(item), status = statusOf(item);
       if (!check) total++;
-      var included = (!brand.value || brand.value === workspace.brandOf(item)) &&
+      var device=deviceState(item.id);
+      var included = (!deviceFilter.value || device && device[deviceFilter.value]) && (!brand.value || brand.value === workspace.brandOf(item)) &&
         (!filter.value || (!check && (filter.value === 'never_captured' ?
           book && book.games[item.id] && book.games[item.id].hasCaptureHistory === false : filter.value === status))) &&
         (!search || [item.name, item.nameEn, item.externalId, item.id].some(function (v) {
@@ -171,7 +188,6 @@ window.createGamePlanner = function (workspace) {
     game.appendChild(fragment);
     if (matches.some(function (item) { return item.id === previous; })) game.value = previous;
     byId('match-count').textContent = '（' + groups.slice(0, order.length).reduce(function (n, g) { return n + g.length; }, 0) + ' / ' + total + ' 款）';
-    if (resetPage) visibleCount = 24;
     if (!results.hidden) renderResults();
     workspace.refreshControls();
   }
@@ -401,7 +417,7 @@ window.createGamePlanner = function (workspace) {
       detail(conversion,stages[key],stageStates[phase] || '待核实',phase);
     });
     var job = String(r.jobId || '');
-    if (/^[1-9]\d*$/.test(job)) {
+    if (document.documentElement.dataset.conversionAllowed==='true' && /^[1-9]\d*$/.test(job)) {
       var links = node('div','condition-links');
       function link(label,path) {
         var a = node('a','text-button',label);
@@ -483,8 +499,6 @@ window.createGamePlanner = function (workspace) {
       button = node('button','condition-trigger','需满足条件'); bindTrigger(button);
       host.appendChild(button);
       var text = node('span','condition-summary');
-      text.addEventListener('mouseenter',function () { if (Date.now()-touchTime>700) openConditions(button); });
-      text.addEventListener('mouseleave',scheduleHide);
       host.appendChild(text);
     }
     if (button.conditionModel && button.conditionModel.id !== model.id && owner === button) hideConditions(false);
@@ -562,7 +576,7 @@ window.createGamePlanner = function (workspace) {
     Array.prototype.forEach.call(list.querySelectorAll('.game-result'), function (row) {
       var old = row.querySelector('.window-badges');
       if (old) old.parentNode.replaceChild(liveBadges(row, row.dataset.gameId), old);
-      updateGameRemoval(row.parentNode.querySelector('.queue-remove'),row.dataset.gameId);
+
     });
   }
   function gameRemoval(id) {
@@ -573,6 +587,7 @@ window.createGamePlanner = function (workspace) {
   }
   function updateGameRemoval(button,id) {
     var action = gameRemoval(id), item = catalog.get(id) || {name:id};
+    if (!button) return;
     button.hidden = !action;
     if (!action) return;
     button.setAttribute('aria-label','移出队列 '+item.name);
@@ -622,15 +637,14 @@ window.createGamePlanner = function (workspace) {
     editor.disabled = !valid || !writable;
     var info = valid && book && book.games[game.value];
     updateGameRemoval(byId('remove-selected'),game.value);
-    var currentBatch = valid && book && activeBatches(book.queue).find(function (b) { return b.gameId===game.value; });
-    updateEntry(byId('selected-conditions'), valid && book ? conditionModel(game.value,currentBatch,null) : null);
     byId('short-spin-help').hidden = !(book && book.spinTarget > 0 && book.spinTarget < 8);
-    if (byId('short-spin-help').hidden) spinTarget.removeAttribute('aria-describedby');
-    else spinTarget.setAttribute('aria-describedby','short-spin-help');
+    if (byId('short-spin-help').hidden) spinTarget.setAttribute('aria-describedby','target-help');
+    else spinTarget.setAttribute('aria-describedby','target-help short-spin-help');
     byId('set-eight-spins').disabled = !writable;
-    editor.value = info && info.manualStatus ? info.manualStatus : (ready && valid ? 'auto' : '');
-    var complete = editor.querySelector('option[value="completed"]');
-    complete.disabled = !valid || !info || !(info.canComplete || (info.status === 'completed'));
+    var oldMark = info && info.manualStatus;
+    var placeholder = editor.options[0];
+    placeholder.text = oldMark && oldMark !== 'rework' ? '旧人工标记（' + labels[oldMark] + '）' : '—';
+    editor.value = oldMark ? (oldMark==='rework' ? 'rework' : '') : (ready && valid ? 'auto' : '');
     var limit = book && book.maxWindows;
     byId('max-windows').textContent = limit || '—';
     byId('max-minus').disabled = !writable || limit <= Math.max(1, openCount());
@@ -642,7 +656,6 @@ window.createGamePlanner = function (workspace) {
       var selected = select.options[select.selectedIndex];
       select.dataset.status = selected ? selected.dataset.status || '' : '';
     });
-    auto.disabled = !writable;
     spinMode.disabled = !ready;
     byId('spin-target-label').textContent = spinMode.value === 'fixed' ? '每窗 Spin 次数' : '每窗 Spin 上限';
     byId('queue-guide').textContent = book && !book.spinTarget ? '手动采集时，请打开规则页和赔付表，再关窗保存。' :
@@ -650,7 +663,7 @@ window.createGamePlanner = function (workspace) {
       '正常采集至本窗 Spin 上限。遇到玩法或结算问题时保留窗口，可在游戏问题队列查看原因。';
     numericInputs.forEach(function (input) { input.disabled = !ready; });
     loadInput.disabled = !ready || !Number.isSafeInteger(book.loadConcurrency);
-    byId('enqueue').disabled = !valid || !writable;
+    byId('enqueue').disabled = !valid || !writable || !!blocked(game.value);
     var next = book && nextBatch(book.queue);
     var free = book ? available() : 0, canFit = next && free > 0;
     var awaitingRecorder = book && book.captureAvailable === false;
@@ -682,13 +695,12 @@ window.createGamePlanner = function (workspace) {
     var title = !book ? '正在读取队列' : awaitingRecorder ? '正在等待录制器确认窗口状态' : !next ? '没有可启动的待处理游戏' : !canFit ?
       '窗口已满，空位释放后自动启动' : '将打开 ' + batchTitle(next);
     var start = byId('start-next');
-    start.disabled = !writable || awaitingRecorder || !!launching || !next || !catalog.has(next.gameId) || !canFit || workspace.commandBusy();
+    start.disabled = !writable || awaitingRecorder || !!launching || !next || !!blocked(next.gameId) || !catalog.has(next.gameId) || !canFit || workspace.commandBusy();
     start.title = title;
   }
   function renderQueue() {
     var q = book.queue, active = activeBatches(q), blocked = q.blocked || [], next = nextBatch(q);
     var pending = q.pending, details = byId('queue-details'), list = byId('queue-list');
-    auto.checked = q.autoEnqueue;
     renderCover(byId('next-game-cover'), next && catalog.get(next.gameId));
     byId('next-batch').textContent = next ? batchTitle(next) + (next.priority ? '（优先重试）' : '') : '暂无待开游戏';
     var verifications = q.verification || [];
@@ -711,7 +723,7 @@ window.createGamePlanner = function (workspace) {
     }
     var groups = [{id:'pending', rows:pending}, {id:'active', rows:active}, {id:'blocked', rows:blocked},
       {id:'verification',rows:verifications}].filter(function (group) {
-      return view === 'all' || group.id === view;
+      return view === 'all' || group.id === view || (view === 'current' && (group.id === 'active' || group.id === 'pending'));
     });
     var total = groups.reduce(function (sum, group) { return sum + group.rows.length; }, 0);
     var pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -739,7 +751,7 @@ window.createGamePlanner = function (workspace) {
     var key = JSON.stringify([view, next && next.id, visible.map(function (entry) {
       var b = entry.batch;
       if (entry.group === 'verification') return [entry.group,b.gameId,b.scope,b.jobId];
-      return [b.id,b.phase,b.issueKind,entry.group,b.priority,batchTitle(b),b.target,b.lastAttempt,b.opening,
+      return [b.id,b.phase,b.issueKind,b.failureDetail,entry.group,b.priority,batchTitle(b),b.target,b.lastAttempt,b.opening,
         waitingForMenus(b),canLocate(b),b.needsNewBudget,b.needsNewBudget && book.spinTarget,b.windowIds,
         b.opening && book.games[b.gameId].queueThrough];
     })]);
@@ -834,7 +846,7 @@ window.createGamePlanner = function (workspace) {
       row.appendChild(actions);
       fragment.appendChild(row);
     });
-    if (!total) fragment.appendChild(node('li', 'queue-empty', view === 'all' ? '暂无任务，选择游戏后点击“加入队列”。' : '当前没有此状态的任务。'));
+    if (!total) fragment.appendChild(node('li', 'queue-empty', (view === 'all' || view === 'current') ? '暂无排队或执行中的任务，选择游戏后点击“加入队列”。' : '当前没有此状态的任务。'));
     list.textContent = ''; list.appendChild(fragment);
     if (oldRow) {
       var same = Array.prototype.find.call(list.children,function (row) {
@@ -849,66 +861,29 @@ window.createGamePlanner = function (workspace) {
     }
 
   }
-  var previewAnchor=null;
-  function hidePreview() { previewAnchor=null; preview.hidden=true; }
-  function placePreview() {
-    if (!previewAnchor) return;
-    var rect=previewAnchor.getBoundingClientRect(), clip=list.getBoundingClientRect();
-    if (!list.contains(previewAnchor) || rect.bottom<=Math.max(0,clip.top) || rect.top>=Math.min(innerHeight,clip.bottom)) {
-      hidePreview(); return;
-    }
-    var width = preview.offsetWidth, height = preview.offsetHeight;
-    var left = rect.right + 8 + width <= document.documentElement.clientWidth ? rect.right + 8 : rect.left - width - 8;
-    preview.style.left = Math.max(6, Math.min(left, document.documentElement.clientWidth - width - 6)) + 'px';
-    preview.style.top = Math.max(6, Math.min(rect.top, window.innerHeight - height - 6)) + 'px';
-  }
-  function showPreview(img, item) {
-    if (!img || img.hidden || !img.naturalWidth) return;
-    previewAnchor=img;
-    var pic = preview.querySelector('img');
-    pic.src = img.src;
-    preview.querySelector('span').textContent = item.logoUrl ? item.name : item.brand + ' · 厂牌标识（' + item.name + '暂无专属封面）';
-    preview.hidden = false;
-    placePreview();
-  }
   function resultButton(item) {
     var row = node('button', 'game-result');
     row.type = 'button';
     row.dataset.gameId = item.id;
     row.setAttribute('aria-pressed', String(game.value === item.id));
-    var cover = node('span', 'result-cover'), img;
-    cover.appendChild(node('span', '', workspace.brandOf(item)));
-    if (item.logoUrl || item.brandLogoUrl) {
-      img = node('img');
-      img.alt = item.logoUrl ? item.name + '封面' : item.brand + '厂牌标识';
-      img.addEventListener('error', function () { img.hidden = true; cover.title = '暂无封面'; });
-      img.src = item.logoUrl || item.brandLogoUrl;
-      cover.appendChild(img);
-      if(!item.logoUrl)cover.appendChild(node('small','game-cover-brand','厂牌'));
-      cover.title = '点击放大，点击游戏名称选择';
-      cover.addEventListener('click', function (event) {
-        if (!pickerOpen) return;
-        event.stopPropagation();
-        showPreview(img, item);
-      });
-      row.addEventListener('mouseenter', function () { showPreview(img, item); });
-      row.addEventListener('focus', function () { showPreview(img, item); });
-      row.addEventListener('mouseleave', hidePreview);
-      row.addEventListener('blur', hidePreview);
-    } else if (window.gameCover && window.gameCover.platformMark(item)) {
-      cover=window.gameCover.create(item,row);
-      cover.classList.add('result-cover');
-    } else cover.title = '暂无封面';
+    var cover=window.gameCover.create(item,row);
+    cover.classList.add('result-cover');
     row.appendChild(cover);
     var desc = node('span', 'result-info');
     desc.appendChild(node('strong', '', item.name));
     desc.appendChild(node('small', '', workspace.brandOf(item) + (item.externalId == null ? '' : ' · #' + item.externalId)));
-    desc.appendChild(liveBadges(row, item.id));
+    var device=deviceState(item.id);
+    if (device) {
+      var summary=node('span','claim-state',device.text),state=book.deviceQueue.games[item.id];
+      if (state && state.lastSeen) summary.title='最后确认设备在线：'+new Date(state.lastSeen).toLocaleString();
+      desc.appendChild(summary);
+    }
+    else desc.appendChild(liveBadges(row,item.id));
     row.appendChild(desc);
     var status = statusOf(item);
     var pill = node('span', 'status-pill', labels[status] || '读取中');
     pill.dataset.status = status;
-    row.appendChild(pill);
+    if (device) {pill.classList.add('claim-history');desc.appendChild(pill);} else row.appendChild(pill);
     row.addEventListener('click', function () {
       game.value = item.id;
       if (pickerOpen) {
@@ -916,25 +891,22 @@ window.createGamePlanner = function (workspace) {
         game.focus();
       }
       selected();
-      if (img && !results.hidden) showPreview(img, item);
+      if (!results.hidden) window.gameCover.preview(cover);
     });
     var card = node('div','result-card');
     card.appendChild(row);
-    var remove = node('button','queue-remove','移出队列');
-    remove.type = 'button';
-    updateGameRemoval(remove,item.id);
-    remove.addEventListener('click',function () { removeFromQueue(remove,item.id,gameRemoval(item.id)); });
-    card.appendChild(remove);
+
     return card;
   }
   function renderResults() {
-    hidePreview();
+    window.gameCover.hide();
     var rows = matches.filter(function (item) { return pickerOpen || !workspace.isCheck(item); });
+    var cards = document.createDocumentFragment();
+    rows.forEach(function (item) { cards.appendChild(resultButton(item)); });
     list.textContent = '';
-    rows.slice(0, visibleCount).forEach(function (item) { list.appendChild(resultButton(item)); });
+    list.appendChild(cards);
     byId('results-count').textContent = (brand.value || '全部厂牌') + ' · ' + (labels[filter.value] || '全部状态') + '　' + rows.length + ' 款';
     if (!rows.length) list.appendChild(node('p', 'queue-empty', '没有符合条件的游戏'));
-    byId('more-results').hidden = rows.length <= visibleCount;
   }
   function toggleResults(open) {
     results.hidden = !open;
@@ -943,7 +915,7 @@ window.createGamePlanner = function (workspace) {
     game.setAttribute('aria-expanded', String(!results.hidden && pickerOpen));
     if (open) renderResults();
     else {
-      hidePreview();
+      window.gameCover.hide();
       if (optionsPending) setTimeout(flushOptions,0);
     }
   }
@@ -1019,6 +991,12 @@ window.createGamePlanner = function (workspace) {
       try { localStorage.setItem(loadStorageKey,String(data.loadConcurrency)); } catch (_) { /* 仍使用服务端设置。 */ }
     }
     book = data;
+    byId('device-filter-label').hidden=!data.deviceQueue;
+    if (data.deviceQueue) {
+      states+=JSON.stringify([data.deviceQueue.available,data.deviceQueue.online,Object.keys(data.deviceQueue.games).map(function(id){
+        var g=data.deviceQueue.games[id];return [id,g.name,g.mine,g.online,g.windows];
+      })]);
+    }
     if (workspace.recoverFailedEntries) workspace.recoverFailedEntries(data);
     if (!settingWrites.has(spinTarget)) spinMode.value = data.spinMode || 'fixed';
     loadInput.max = String(data.maxWindows);
@@ -1034,6 +1012,7 @@ window.createGamePlanner = function (workspace) {
     queueKey = batches; renderQueue();
     renderWindowResults(data.recentWindowResults || []);
     byId('capture-status').textContent = data.captureAvailable === false ? '录制器暂未连接，正在等待窗口状态同步。' : '';
+    if (data.deviceQueue && data.deviceQueue.issue) byId('capture-status').textContent+=' '+data.deviceQueue.issue;
     workspace.refreshControls();
     scheduleDispatch();
   }
@@ -1062,7 +1041,6 @@ window.createGamePlanner = function (workspace) {
         if (done) done(data);
       }).catch(function (error) {
         note.textContent = error.message;
-        if (book) auto.checked = book.queue.autoEnqueue;
       }).then(function () {
         updating--;
         controls();
@@ -1084,25 +1062,25 @@ window.createGamePlanner = function (workspace) {
     if (start < 0) return;
     for (var offset = 1; offset < matches.length; offset++) {
       var next = matches[(start + offset) % matches.length];
-      if (workspace.isCheck(next) || queuePhases.has(next.id) || (book.games[next.id] && book.games[next.id].openCount)) continue;
+      if (workspace.isCheck(next) || blocked(next.id) || queuePhases.has(next.id) || (book.games[next.id] && book.games[next.id].openCount)) continue;
       game.value = next.id;
       reflectSelection();
       break;
     }
     if (game.value === id) note.textContent += '。当前列表没有其他可加入的游戏。';
   }
-  function enqueue(automatic) {
+  function enqueue() {
     var item = catalog.get(game.value);
-    if (!book || !item || workspace.isCheck(item)) return;
+    if (!book || !item || workspace.isCheck(item) || blocked(item.id)) return;
     var trigger = document.activeElement;
     if (pendingGameIds.has(item.id) || queuePhases.get(item.id) === 'blocked') {
       note.textContent = item.name + ' 已在队列中，可在队列明细查看进度或重试。';
-      if (!automatic) advanceAfterEnqueue(item.id, trigger);
+      advanceAfterEnqueue(item.id, trigger);
       return;
     }
     return Promise.all(numericInputs.map(saveSetting)).then(function (saved) {
       if (saved.indexOf(false)!==-1) return;
-      return mutate({action:'enqueue', gameId:item.id, quantity:1, automatic:automatic}, function (data) {
+      return mutate({action:'enqueue', gameId:item.id, quantity:1, claimRevision:book.deviceQueue?(book.deviceQueue.revisions[item.id] || 0):undefined}, function (data) {
         var batch = data.queue.pending.find(function (entry) { return entry.gameId === item.id; });
         if (batch) {
           note.textContent = '已入队：' + batchTitle(batch);
@@ -1114,10 +1092,9 @@ window.createGamePlanner = function (workspace) {
   function selected() {
     var item = catalog.get(game.value);
     if (item && game.selectedOptions[0] && game.selectedOptions[0].parentNode.hidden) {
-      brand.value = workspace.brandOf(item); filter.value = ''; query.value = ''; filterGames(true);
+      brand.value = workspace.brandOf(item); filter.value = ''; query.value = ''; filterGames();
     }
     reflectSelection();
-    if (book && auto.checked) enqueue(true);
   }
   function claim(id) {
     revision++;
@@ -1164,7 +1141,7 @@ window.createGamePlanner = function (workspace) {
     });
   }
   function scheduleDispatch() {
-    if (dispatchTimer || launching || !book || !nextBatch(book.queue) || !available() || book.captureAvailable === false) return;
+    if (dispatchTimer || launching || !book || book.deviceQueue && !book.deviceQueue.available || !nextBatch(book.queue) || !available() || book.captureAvailable === false) return;
     // 两个入口复用队首编号作为指令编号。优先在已有录制页执行，普通页也能在录制页关闭后接手。
     var delay = workspace.managed() ? 0 : (openCount() ? 800 : 100);
     dispatchTimer = setTimeout(function () {
@@ -1188,14 +1165,13 @@ window.createGamePlanner = function (workspace) {
       workspace.refreshControls(); refresh();
     });
   });
-  byId('enqueue').addEventListener('click', function () { enqueue(false); });
+  byId('enqueue').addEventListener('click', enqueue);
   byId('remove-selected').addEventListener('click',function () { removeFromQueue(this,game.value,gameRemoval(game.value)); });
   byId('set-eight-spins').addEventListener('click',function () {
     spinTarget.value = '8'; saveSetting(spinTarget);
   });
   byId('max-minus').addEventListener('click', function () { if (!this.disabled) mutate({action:'maxWindows', value:book.maxWindows - 1}); });
   byId('max-plus').addEventListener('click', function () { if (!this.disabled) mutate({action:'maxWindows', value:book.maxWindows + 1}); });
-  auto.addEventListener('change', function () { mutate({action:'auto', enabled:auto.checked}); });
   function savedValue(input) {
     if (input === spinTarget) return String(book.spinTarget || 0);
     if (input === loadInput) return String(book.loadConcurrency || Math.min(2,book.maxWindows));
@@ -1251,6 +1227,7 @@ window.createGamePlanner = function (workspace) {
     input.addEventListener('keydown',function (e) { if (e.key==='Enter') { e.preventDefault(); input.blur(); } });
   });
   editor.addEventListener('change', function () {
+    if (!editor.value) return;
     mutate({action:'status', gameId:game.value, status:editor.value === 'auto' ? null : editor.value});
   });
   byId('toggle-queue').addEventListener('click', function () {
@@ -1264,20 +1241,18 @@ window.createGamePlanner = function (workspace) {
   byId('queue-prev').addEventListener('click', function () { queuePage--; renderQueue(); });
   byId('queue-next').addEventListener('click', function () { queuePage++; renderQueue(); });
   game.addEventListener('change', selected);
-  query.addEventListener('input', function () { filterGames(true); });
-  brand.addEventListener('change', function () { filterGames(true); });
+  query.addEventListener('input', function () { filterGames(); });
+  brand.addEventListener('change', function () { filterGames(); });
   [brand,game].forEach(function (select) {
     ['change','blur','keyup'].forEach(function (type) {
       select.addEventListener(type,function () { if (optionsPending) setTimeout(flushOptions,0); });
     });
   });
-  filter.addEventListener('change', function () { filterGames(true); toggleResults(true); });
+  deviceFilter.addEventListener('change',function(){filterGames();toggleResults(true);});
+  filter.addEventListener('change', function () { filterGames(); toggleResults(true); });
   browse.addEventListener('click', function () { toggleResults(results.hidden); });
   byId('close-results').addEventListener('click', function () { toggleResults(false); browse.focus(); });
-  byId('more-results').addEventListener('click', function () { visibleCount += 24; renderResults(); });
-  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') hidePreview(); });
-  document.addEventListener('scroll', placePreview, true);
-  window.addEventListener('resize', placePreview);
+
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('storage', function (event) { if (event.key === loadStorageKey) refresh(); });
   document.addEventListener('fp-panel-evidence', refresh);
@@ -1289,7 +1264,7 @@ window.createGamePlanner = function (workspace) {
     hasArchive:function (id) { return !!(book && Array.isArray(book.archiveGameIds) && book.archiveGameIds.indexOf(id) >= 0); },
     launchPending: function () { return launching; },
     catalogChanged: function () {
-      updateBrands(); filterGames(true);
+      updateBrands(); filterGames();
       if (book) renderQueue();
       refresh();
       if (!polling) { polling = true; window.setInterval(refresh, 6000); }

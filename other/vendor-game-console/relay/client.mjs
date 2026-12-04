@@ -11,27 +11,44 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
     throw Error('固定中继地址或设备登记格式无效');
   const run=randomUUID(), stop=new AbortController();
   let info={slot:'',rev:0,slots:slots.map(s=>({...s,status:'unknown'}))}, seen=0, issue='正在连接固定中继', changing=false;
+  const claims=new Map();
+  let cursor=0,protocol=0,newestState=0,requestCount=0;
   const online=()=>seen>0 && Date.now()-seen<30000;
-  const ready=()=>online() && !changing && info.slots.some(s=>s.id===info.slot && s.status==='mine');
+  const ready=()=>online() && (protocol===1 || protocol===2 && !!info.profile?.name) && !changing && info.slots.some(s=>s.id===info.slot && s.status==='mine');
   async function post(action,data,signal) {
     return transport(origin+'/device/'+action,{method:'POST',redirect:'error',
       headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
       body:JSON.stringify({...data,run}),signal:AbortSignal.any([stop.signal,signal||AbortSignal.timeout(action==='poll'?20000:8000)])});
   }
+  function available() {
+    if (!online() || protocol!==2) throw conflict('设备协同尚未连接，请核对 GTT 中继版本。');
+    if (!info.profile?.name) throw conflict('请先为本机保存设备名称。');
+  }
   async function sync(action,data) {
-    const res=await post(action,data);
+    const order=++requestCount;
+    let res;
+    try {res=await post(action,{...data,since:cursor});}
+    catch {throw Object.assign(Error('中继响应未确认，原操作已保留待核对。'),{statusCode:503,retryable:true});}
     if (!res.ok) {
-      if ([403,409,400].includes(res.status)) throw conflict((await res.json()).msg);
-      throw Error('中继连接失败');
+      if ([403,409,400].includes(res.status)) throw Object.assign(conflict((await res.json()).msg),{definitive:true});
+      throw Object.assign(Error('中继未确认操作，正在等待重连。'),{statusCode:503,retryable:true});
     }
     const next=await res.json();
     if (!Array.isArray(next.slots) || !Number.isSafeInteger(next.rev) || (next.slot && !slots.some(s=>s.id===next.slot)))
       throw Error('绑定响应无效');
-    if (next.rev>=info.rev) {
-      info={slot:next.slot,rev:next.rev,slots:next.slots}; seen=Date.now();
+    if (next.protocol===2 && Array.isArray(next.claims)) {
+      for (const row of next.claims) if (!claims.has(row.gameId) || row.changed>=claims.get(row.gameId).changed) claims.set(row.gameId,row);
+      cursor=Math.max(cursor,next.cursor);
+    }
+    if (order>=newestState && next.rev>=info.rev) {
+      newestState=order;
+      protocol=next.protocol || 1;
+      info={slot:next.slot,rev:next.rev,slots:next.slots,protocol,profile:next.profile,migration:next.migration,retired:next.retired || [],owners:next.owners || []}; seen=Date.now();
       issue=info.slots.some(s=>s.id===info.slot && s.status==='mine')?'':info.slot?'原绑定不可用，保留绑定。':'暂无可分配的普通商户，可手动选择。';
       if (!info.slot && info.slots.length && info.slots.every(s=>s.status==='unconfigured'))
         issue='中继尚未配置任何编号商户（0/'+info.slots.length+'）。待开任务已保留，配置生效后自动检查绑定。';
+      if (protocol===2 && !info.profile?.name) issue='请先为本机保存设备名称。';
+      if (protocol===1 && info.slot) issue='GTT 中继待升级，跨设备归属尚未启用。';
     }
     return next.jobs||[];
   }
@@ -62,6 +79,22 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
   return {
     ready,link:{inspect,connect:async()=>inspect()},
     read:()=>({...info,online:online(),issue,origin}),
+    async saveProfile(name,profileRev) { await sync('profile',{name,profileRev}); },
+    coordination:{
+      snapshot:()=>({protocol,online:online() && protocol===2,profile:info.profile,migration:info.migration,retired:info.retired || [],owners:info.owners || [],claims}),
+      available,
+      async acknowledge(gameId){available();await sync('acknowledge',{gameId});},
+      async inventory(games){available();await sync('inventory',{games});},
+      async refresh(){ available(); await sync('game-claims/query',{}); },
+      async change(command) {
+        available();
+        try { await sync('game-claims/change',command); }
+        catch(error) {
+          if (error.statusCode===409) await sync('game-claims/query',{}).catch(()=>{});
+          throw error;
+        }
+      }
+    },
     async select(slot,rev) {
       if (changing || !online()) throw conflict('请等待中继连接恢复。');
       changing=true;
@@ -72,7 +105,9 @@ export function connectRelay({origin,key},handle,{transport=fetch}={}) {
     transport:id=>async (_url,{body,signal})=>{
       if (!ready() || info.slot!==id) throw conflict('固定中继未连接或商户已切换。');
       const {operator_token,secret_key,...request}=JSON.parse(body);
-      return post('sign',{slot:id,rev:info.rev,request},signal);
+      const claim=claims.get('tes-'+request.game_id);
+      if (protocol===2 && (!claim?.owner || claim.owner!==info.profile?.id)) throw conflict('当前设备没有该游戏的开窗归属。');
+      return post('sign',{slot:id,rev:info.rev,claimRev:claim?.rev,request},signal);
     },
     dispose(){stop.abort();seen=0;}
   };

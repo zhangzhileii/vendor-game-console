@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright
+from fp_game_paths import named_archive
 from fp_paid_reward import GAME_ROUTES, RewardActivity, advance, bonus_route
 from fp_spin_driver import PgTraffic, SpinDriver, WindowState
 from fp_workspace_browser import WindowMonitor
@@ -113,10 +114,10 @@ class PaidRewardTests(IsolatedAsyncioTestCase):
             ('tes-18','逆袭的小红帽','f0553f24cd3a44a6842a8d0b7fd02cfc',[307,432,433]),
             ('tes-26','摇钱树','fb7253d5f5f84d668d15a8f8e7f8726a',[299,300,301]),
             ('tes-29','鱼跃龙门','d9079ee2ce804e6c8a4cbb1916da78a2',[274,354,374]))
-        if any(not (root/('PG-'+name)/'manifest.json').is_file() for _,name,_,_ in samples):
+        if any(not (named_archive(root,'PG-'+name)/'manifest.json').is_file() for _,name,_,_ in samples):
             self.skipTest('本机未装这三款的记录；精简协议回归仍会独立运行')
         for gid,name,batch,numbers in samples:
-            dr=root/('PG-'+name)
+            dr=named_archive(root,'PG-'+name)
             rows={r.get('fp_row_id'):r for r in json.loads((dr/'manifest.json').read_bytes())['rows']
                   if r.get('fp_batch_id')==batch}
             previous=None

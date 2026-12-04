@@ -160,6 +160,9 @@ export function createCallbacks(config, { now = Date.now, onAuthenticatedCallbac
         FROM launch_rejections r JOIN wallets w USING(window_id)
         WHERE w.closed_at IS NOT NULL ORDER BY w.closed_at DESC LIMIT 1`).get() || null;
     },
+    unclosedGames() {
+      return enabled ? database().prepare('SELECT DISTINCT game_id FROM wallets WHERE closed_at IS NULL').all().map(r=>'tes-'+r.game_id) : [];
+    },
     hasWindow(windowId) {
       return enabled && Boolean(database().prepare('SELECT 1 FROM wallets WHERE window_id=?').get(windowId));
     },

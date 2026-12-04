@@ -69,6 +69,7 @@
     } else {
       var image = document.createElement('img');
       image.alt = '';
+      if (choice && 'loading' in image) image.loading = 'lazy';
       image.addEventListener('error', function () {
         if (current === box) hide();
         image.hidden = true;
@@ -86,6 +87,7 @@
       box.appendChild(marker);
     }
     var anchor = choice || box;
+    box.previewCover=open;
     function open() { if (!box.disabled) show(anchor, source, caption); }
     function hover() { if (!keyboardMode && current !== anchor) open(); }
     anchor.addEventListener('mouseenter', hover);
@@ -118,5 +120,5 @@
   if (window.MutationObserver) new MutationObserver(function () {
     if (current && !document.body.contains(current)) hide();
   }).observe(document.body, {childList: true, subtree: true});
-  window.gameCover = {create: create, isFp:isFp, platformMark:platformMark};
+  window.gameCover = {hide:hide,preview:function(box){if(box.previewCover) box.previewCover();},create: create, isFp:isFp, platformMark:platformMark};
 }());

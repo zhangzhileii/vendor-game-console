@@ -399,10 +399,14 @@
         if (issueLabels[pending.kind || j.failureKind]) prompt.appendChild(issueBox({kind:pending.kind || j.failureKind,reason:pending.reason}));
         else prompt.appendChild(node('p',pending.reason));
         var actions=node('div',null,'decision-actions');
-        addAction('skip','跳过并继续',actions,pending.id);
-        addAction('end','结束转换',actions,pending.id);
         addAction('recheck','重新核对本款',actions,pending.id);
+        addAction('end','结束转换',actions,pending.id);
+        var diagnostic=node('details');
+        diagnostic.appendChild(node('summary','诊断操作'));
+        diagnostic.appendChild(node('p','跳过此项后生成的产物仅供诊断。'));
+        addAction('skip','跳过此项并继续诊断',diagnostic,pending.id);
         prompt.appendChild(actions);
+        prompt.appendChild(diagnostic);
         li.appendChild(prompt);
       }
       issues.forEach(function(issue) {
@@ -434,7 +438,11 @@
         manifest.href = '/api/conversion/jobs/' + encodeURIComponent(j.id) + '/manifest'; manifest.download = '';
         li.appendChild(manifest);
       }
-      if (j.status === 'success' && j.canPublish!==false && !(j.skipped && j.skipped.length) && (!j.checks || j.checks.source_wallet !== 'failed')) publication.append(li,j);
+      if (j.status === 'success') {
+        var reviewLink=node('a','查看验收与发布','text-button');
+        reviewLink.href='#release-'+encodeURIComponent(j.gameId);
+        li.appendChild(reviewLink);
+      }
       if (j.reportUrl) {
         var reportLabel=limited ? '下载普通局逐步报告' : manual ? '下载转换报告（含跳过项）' : j.status==='success' ? '下载逐局验收报告' :
           (j.status==='awaiting_decision' || j.status==='ended') ? '查看本次验证报告' : '查看失败报告';
@@ -448,7 +456,7 @@
         button.dataset.action = action;
         if (conditionId) {
           button.dataset.conditionId=conditionId;
-          button.className=action==='skip' ? 'primary' : 'secondary';
+          button.className=action==='recheck' ? 'primary' : 'secondary';
         }
         if (action === 'retry') button.title = '使用当前转换器重新验证已抓取的记录';
         if (focused && focused.jobId === button.dataset.jobId && focused.action === action && focused.conditionId===button.dataset.conditionId && !button.disabled) refocus = button;
@@ -524,6 +532,7 @@
       if (ticket !== seq) return;
       if (!connected) notify('');
       accept(data);
+      overview.refresh();
     }).catch(function (error) {
       if (ticket !== seq) return;
       connected = false; notify('无法读取转换记录。' + error.message,true);
@@ -587,10 +596,11 @@
   el('job-next').onclick = function () { ++jobPage;renderJobs(); };
   el('job-filter').onchange = function () { jobPage=0;renderJobs(); };
   document.addEventListener('visibilitychange',function () { if (!document.hidden) refresh(); else clearTimeout(timer); });
+  var publication = window.createGamePublication(request);
+  var overview = window.createGameOverview(request,publication);
   window.addEventListener('hashchange',function () {
     linkedJob = /^#job-([1-9]\d*)$/.exec(location.hash);
     if (linkedJob && snapshot) renderJobs();
   });
-  var publication = window.createGamePublication(request);
   refresh();
 }());

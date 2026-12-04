@@ -48,7 +48,7 @@ function comparable(key,value) {
     const {cmbv,pmbv,...rest}=value;
     return rest;
   }
-  if (["leprechaun_riches","anubis_wrath"].includes(model.implementation) && key === "ptbr" && Array.isArray(value)) return [...value].sort((a,b)=>a-b);
+  if (["leprechaun_riches","anubis_wrath","mahjong_ways"].includes(model.implementation) && key === "ptbr" && Array.isArray(value)) return [...value].sort((a,b)=>a-b);
   if (model.implementation !== "symbol_touch" || value == null) return value;
   const positions = cells => [...cells].sort((a,b)=>a-b);
   if (["gsp","ngsp","wgsp","wpl","ptbr"].includes(key)) return positions(value);

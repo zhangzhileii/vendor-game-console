@@ -33,21 +33,48 @@
       if (!pick || apply.disabled) return;
       notice('正在保存并核对绑定…'); switchMerchant(pick);
     };
+    var nameInput=byId('device-name'), nameForm=byId('device-form'), editingRev=null, naming=false;
+    nameInput.oninput=function(){if(editingRev===null && merchantState) editingRev=merchantState.relay.profile.rev;};
+    nameForm.onsubmit=function(e){
+      e.preventDefault();
+      if(naming || !merchantState || !merchantState.relay.profile) return;
+      naming=true; draw();
+      request('/api/device-profile','POST',{name:nameInput.value,rev:editingRev===null?merchantState.relay.profile.rev:editingRev})
+        .then(function(data){merchantState=data;editingRev=null;nameInput.value=data.relay.profile.name;try { localStorage.setItem('fp.deviceAccount',nameInput.value); } catch (e) {}
+          notice('设备账号已保存。');},
+          function(error){notice(error.message);editingRev=null;})
+        .then(function(){naming=false;draw();refresh();});
+    };
+    function ownerText(r,s) {
+      var device=(r.owners || []).find(function(o){return o.id===s.owner;});
+      return device?' · '+device.name+' · '+(r.online && !stale?(device.online?'在线':'离线保留'):'待核对'):
+        (r.protocol===2 && (s.status==='occupied' || s.status==='mine')?' · 待补设备名':'');
+    }
     function draw(){
       var r=merchantState && merchantState.relay;
       manage.hidden=!r;
       if (!r) { panel.hidden=true; return; }
-      var online=r.online && !stale, enabled=online && !switching;
+      var online=r.online && !stale, enabled=online && !switching && (!r.profile || !!r.profile.name);
+      nameForm.hidden=!r.profile;
+      byId('device-instructions').textContent=r.protocol===1?'当前 GTT 中继为 v1，使用本机队列。中继升级后可填写设备名称。':'首次连接先保存设备名称，再分配空闲普通商户。';
+      if (r.profile) {
+        if (!r.profile.name && !panel.dataset.namedPrompt) {
+          panel.hidden=false;manage.setAttribute('aria-expanded','true');panel.dataset.namedPrompt='1';nameInput.focus();
+        }
+        if (editingRev===null && document.activeElement!==nameInput) nameInput.value=r.profile.name;
+        nameInput.readOnly=r.profile.name==='a-lei';
+        byId('device-save').disabled=!online || naming || nameInput.readOnly;
+      }
       var labels={mine:'本机固定',occupied:'已占用',free:'可绑定',unconfigured:'待接入',unknown:'待核对'};
       if (pick && (!online || pick.rev!==r.rev || !r.slots.some(function(s){return s.id===pick.active && s.status==='free';}))) {
         pick=null;
         if (!switching) notice('商户可用情况已变化，请重新选择。');
       }
       byId('merchant-current').textContent=(online?'中继在线':'中继状态待核对')+' · '+r.origin+
-        ' · 本机 '+(r.slot||'尚未绑定')+' · 当前可选 '+(online?r.slots.filter(function(s){return s.status==='free';}).length:'—')+' / '+r.slots.length;
+        ' · 本机 '+(r.profile && r.profile.name?r.profile.name+' · ':'')+(r.slot||'尚未绑定')+' · 当前可选 '+(online?r.slots.filter(function(s){return s.status==='free';}).length:'—')+' / '+r.slots.length;
       byId('merchant-selection').textContent=pick?'将绑定 '+pick.active:'选择可用商户后保存';
       apply.disabled=!enabled || !pick;
-      var key=JSON.stringify([r.slots,enabled,online,filter.value,pick]);
+      var key=JSON.stringify([r.slots,r.slots.map(function(s){return ownerText(r,s);}),enabled,online,filter.value,pick]);
       if (key===lastDraw) return;
       lastDraw=key;
       var focused=choices.contains(document.activeElement)?document.activeElement.value:'';
@@ -62,7 +89,7 @@
         radio.checked=pick?pick.active===s.id:s.id===r.slot;
         row.className=(online?s.status:'unknown')+(radio.checked?' selected':'');
         name.textContent=(s.mode==='demo'?'演示 ':'普通 ')+s.id;
-        tag.textContent=online?labels[s.status]||'待核对':'待核对';
+        tag.textContent=(online?labels[s.status]||'待核对':'待核对')+ownerText(r,s);
         row.appendChild(radio); row.appendChild(name); row.appendChild(tag); choices.appendChild(row);
         if (focused===s.id && !radio.disabled) restore=radio;
       });
@@ -77,18 +104,18 @@
       }
       if (!relay) return;
       var labels={mine:'本机固定',occupied:'其他电脑已绑定',free:'可选',unconfigured:'未配置',unknown:'待连接'};
-      var signature=JSON.stringify(relay.slots)+'/'+relay.slot;
+      var signature=JSON.stringify(relay.slots.map(function(s){return [s,ownerText(relay,s)];}))+'/'+relay.slot;
       if (mode.dataset.options!==signature) {
         mode.options.length=0;
         if (!relay.slot) mode.add(new Option('等待首次分配普通商户',''));
         relay.slots.forEach(function (s) {
-          var item=new Option((s.mode==='demo'?'演示':'普通')+' · '+s.id+' · '+labels[s.status],s.id);
-          item.disabled=s.status!=='free' && s.status!=='mine';
+          var item=new Option((s.mode==='demo'?'演示':'普通')+' · '+s.id+' · '+labels[s.status]+ownerText(relay,s),s.id);
+          item.disabled=s.status!=='free';
           mode.add(item);
         });
         mode.dataset.options=signature;
       }
-      mode.disabled=!relay.online;
+      mode.disabled=!relay.online || !!(relay.profile && !relay.profile.name);
       mode.title='本机固定使用所选商户，离线仍保留。保存所有窗口后可手动切换。';
       mode.value=data.active;
     }

@@ -91,6 +91,23 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(snap.raw, snapshot_bytes)
         self.assertEqual(snap.summary['session_ids'], [a.name, b.name])
 
+    def test_converted_archive_receives_next_batch_and_keeps_one_download(self):
+        merge_batch(self.root, self.batch('a'))
+        converted = self.root / 'Converted' / self.game.name
+        converted.parent.mkdir()
+        self.game.rename(converted)
+        self.assertEqual(game_directory(self.root, GAME), converted)
+        self.assertEqual(published_directory(self.root, GAME['site']), converted)
+        merge_batch(self.root, self.batch('b'))
+        self.assertFalse(self.game.exists())
+        self.assertEqual(read_snapshot(converted).summary['session_ids'], ['a'*32, 'b'*32])
+        self.assertEqual([r['directory'] for r in game_rows(self.root)], [str(converted)])
+        self.game.mkdir()
+        (self.game/'manifest.json').write_bytes((converted/'manifest.json').read_bytes())
+        self.assertFalse(game_rows(self.root)[0]['downloadable'])
+        with self.assertRaisesRegex(ValueError,'多份'):
+            game_directory(self.root, GAME)
+
     def test_invalid_batch_or_changed_sid_never_replaces_existing_index(self):
         a = self.batch('a')
         merge_batch(self.root, a)

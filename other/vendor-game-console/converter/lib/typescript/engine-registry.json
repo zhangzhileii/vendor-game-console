@@ -1,4 +1,5 @@
 {
+  "mahjong_ways": {"family": "mahjong-ways-gold-cascade", "match": "identity"},
   "held_wild_lines": {"family": "bidirectional-lines-held-wild", "match": "evidence"},
   "fortune_ox": {"family": "fortune-ox-ten-lines", "match": "identity_evidence"},
   "ganesha_gold": {"family": "ganesha-243-wild-meter", "match": "identity"},

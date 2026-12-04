@@ -20,6 +20,7 @@ from playwright.async_api import Error as PlaywrightError, TimeoutError as Playw
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'recorder'))
 import capture_runtime
+from fp_game_paths import archive_directories, named_archive
 from fp_workspace_capture import attach_workspace
 from fp_spin_driver import WindowState
 from fp_workspace_browser import WindowMonitor
@@ -35,7 +36,8 @@ FIXTURE_TOKEN='local-panel-replay-only'
 
 def shared_sources(roots):
     assets=defaultdict(dict)
-    manifests = [manifest for folder in roots for manifest in folder.glob('PG-*/manifest.json')]
+    manifests = [game/'manifest.json' for folder in roots for game in archive_directories(folder)
+                 if game.name.startswith('PG-') and (game/'manifest.json').is_file()]
     for manifest in manifests:
         for row in json.loads(manifest.read_bytes()).get('rows',[]):
             u=urlsplit(row['url'])
@@ -117,7 +119,7 @@ class Original:
         assert len(info_routes)==1,'本次菜单归档缺少唯一的 GameInfo 游戏身份'
         info=info_routes.pop()
         steps=[]
-        for source in dict.fromkeys([folder,settlement_root/folder.name,ROOT/'game/fp'/folder.name]):
+        for source in dict.fromkeys([folder,named_archive(settlement_root,folder.name),named_archive(ROOT/'game/fp',folder.name)]):
             if (source/'manifest.json').is_file():
                 steps=same_game_settlements(source,gid,self.gets,info)
                 if steps:break
@@ -196,7 +198,7 @@ async def native_control(frame,key):
 
 
 async def run_one(browser,gid,mode,shared,source_root,settlement_root):
-    fixture=Original(gid,source_root/('PG-'+NAMES[gid]),shared,settlement_root)
+    fixture=Original(gid,named_archive(source_root,'PG-'+NAMES[gid]),shared,settlement_root)
     async with AsyncExitStack() as stack:
         folder=stack.enter_context(TemporaryDirectory())
         stack.enter_context(patch.object(capture_runtime,'DATA',Path(folder)))

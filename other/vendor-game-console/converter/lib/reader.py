@@ -217,7 +217,7 @@ def _index(source):
     raise ValueError("请选择单个抓取目录、manifest.json 或 HAR 文件")
 
 
-def read_capture(folder: Path, *, metadata=None, expected_revision=None, independent_of=None, review_selection=None, round_sources=None, related=None) -> tuple[list[dict], list[str]]:
+def read_capture(folder: Path, *, metadata=None, expected_revision=None, independent_of=None, review_selection=None, round_sources=None, related=None, inspect_vendor=None) -> tuple[list[dict], list[str]]:
     """正文按需读取。read() 会校验实际长度、SHA-256 和路径，失败时抛出脱敏的 ValueError。"""
     try:
         path, har = _index(Path(os.path.abspath(folder)))
@@ -239,7 +239,7 @@ def read_capture(folder: Path, *, metadata=None, expected_revision=None, indepen
     selection = {}
     if not har and "fp_archive" in header:
         from fp_sources import select_rows
-        records, selection = select_rows(header, path.parent, independent_of=independent_of, review_selection=review_selection, round_sources=round_sources, related=related)
+        records, selection = select_rows(header, path.parent, independent_of=independent_of, review_selection=review_selection, round_sources=round_sources, related=related, inspect_vendor=inspect_vendor)
         if metadata is not None:
             metadata["fp_selection"] = selection
             session=header["fp_archive"].get("sessions",{}).get(selection["round_session"],{})

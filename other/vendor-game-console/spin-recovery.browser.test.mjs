@@ -72,7 +72,7 @@ async function browserFixture(t, automation=false, timeout=80000, rejectedGame=n
   const catalog = [{externalId:'108',name:'模拟游戏',brand}];
   if (extraGame) catalog.push({externalId:extraGame,name:'第二款模拟游戏',brand});
   if (rejectedGame) catalog.push({externalId:rejectedGame,name:'签发被拒的游戏',brand:'测试厂牌'});
-  const ui = await listen(t, createConsole({ catalog,vendorConnection,
+  const ui = await listen(t, createConsole({requireDeviceAccount:false, catalog,vendorConnection,
     tes, readRounds:wallets.confirmedSpinRounds, withUnsettledRejection:wallets.withUnsettledRejection, ...(automation ? {recorderOptions:{python,env:{FP_CAPTURE_ROOT:archiveRoot}},
       conversionOptions:{completedDir:join(archiveRoot,'.test-products'),workDir:join(archiveRoot,'.test-conversions')},
       readCaptureGames:async () => {

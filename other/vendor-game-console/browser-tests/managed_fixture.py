@@ -83,7 +83,14 @@ async def enqueue_batch(page, game_id, quantity):
     return result
 
 
+async def open_capture_settings(page):
+    settings = page.locator('#capture-settings')
+    if not await settings.evaluate('el => el.open'):
+        await settings.locator('summary').click()
+
+
 async def select_spin_mode(page, mode):
+    await open_capture_settings(page)
     selector = page.locator('#spin-mode')
     await expect(selector).to_be_enabled()
     if await selector.input_value() != mode:

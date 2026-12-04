@@ -47,15 +47,20 @@ window.createGamePublication = function (request) {
         if (details.length) box.appendChild(element('p',details.join(' · '),'job-meta'));
       }
     }
+    if (box.dataset.allowed !== 'true') return;
     if (!shown && env && online) box.appendChild(element('span',env.name + ' · 待发布','publication-stage'));
     if (!shown && !env && online && environments.length) box.appendChild(element('span','选择上方的目标环境即可发布。','job-meta'));
     if (error) box.appendChild(element('p',error,'publication-error'));
     if (!env || (current && (active(current) || current.status === 'success'))) return;
-    var button = element('button',pending ? '正在提交…' : (current && current.status === 'failed' ? '重试发布' : '发布到 GTT'),'secondary publish-action');
+    var button = element('button',pending ? '正在提交…' : (current && current.status === 'failed' ? '查看并重试发布' : '核对并发布'),'secondary publish-action');
     button.type = 'button'; button.disabled = !online || pending;
     button.setAttribute('aria-label',button.textContent + ' · ' + env.name + ' · ' + box.dataset.name);
     button.title = '将此成品发布到 ' + env.name;
-    button.addEventListener('click', function () { publish(conversionId,environmentId); });
+    button.addEventListener('click', function () {
+      if (!window.confirm('将 '+box.dataset.name+' 的成品 #'+conversionId+'（'+box.dataset.digest.slice(0,12)+'）发布到 '+env.name+
+        '。此操作会登记并激活版本、发起开放检查。本机环境还包含模拟商户授权。')) return;
+      publish(conversionId,environmentId,box.dataset.digest);
+    });
     box.appendChild(button);
     if (focused && !button.disabled) button.focus();
   }
@@ -100,12 +105,12 @@ window.createGamePublication = function (request) {
     }).then(function () { reading = null; schedule(); });
     return reading;
   }
-  function publish(conversionId,environmentId) {
+  function publish(conversionId,environmentId,deliverySha256) {
     var key = conversionId + '/' + environmentId;
     if (submitting.has(key) || !online) return;
     submitting.add(key); errors.delete(key); render();
     ++generation;
-    request('/api/publication',{conversionId:conversionId,environmentId:environmentId}).then(function () {
+    request('/api/publication',{conversionId:conversionId,environmentId:environmentId,deliverySha256:deliverySha256}).then(function () {
       return Promise.resolve(reading).then(refresh);
     }).catch(function (error) {
       errors.set(key,error.message || '无法提交发布任务，请重试。');
@@ -121,6 +126,8 @@ window.createGamePublication = function (request) {
       var box = element('div','','publication-row');
       box.dataset.conversionId = String(job.id);
       box.dataset.name = job.nameZh || job.nameEn || job.gameId;
+      box.dataset.allowed = String(job.canPublish===true);
+      box.dataset.digest = job.deliverySha256 || '';
       row.appendChild(box); renderRow(box);
     }
   };

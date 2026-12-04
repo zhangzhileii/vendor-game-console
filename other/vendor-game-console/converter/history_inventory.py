@@ -3,9 +3,12 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import sys
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'recorder'))
+from fp_game_paths import archive_directories
 DETAIL = {'74':'bd3ea8943a.1b72c.json','108':'6ba8186500.232cd.json'}
 API = {'/web-api/game-proxy/v2/BetSummary/Get':'summary',
        '/web-api/game-proxy/v2/BetHistory/Get':'list'}
@@ -125,7 +128,10 @@ def products():
 
 def scan():
     archives=[]
-    for file in sorted((ROOT/'game/fp').glob('*/manifest.json')):
+    for folder in sorted(archive_directories(ROOT/'game/fp')):
+        file = folder/'manifest.json'
+        if not file.is_file():
+            continue
         try:
             archives.append(captured(file))
         except (OSError,ValueError,TypeError,AttributeError):

@@ -3,7 +3,7 @@ import {updateProduct} from './converter/index.mjs';
 import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {conversionChecks,storedChecks} from './conversion-checks.mjs';
+import {conversionChecks,storedChecks,publicationEligibility} from './conversion-checks.mjs';
 import {createArchiveReader} from './conversion-archives.mjs';
 
 const problem=(code,message)=>Object.assign(Error(message),{statusCode:code});
@@ -48,24 +48,27 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
     }
     return diagnoses.get(path);
   }
-  function jobList(items,data,latest){
+  function jobList(items,data,latest,compact=false){
     const heads=new Map();
     for(const j of items)if(j.status==='success'&&!heads.has(j.game_id))heads.set(j.game_id,j.delivery_sha256);
     const history=new Map();
-    for(const {job_id,...event} of logs.all()){
+    for(const {job_id,...event} of compact ? [] : logs.all()){
       if(!history.has(job_id))history.set(job_id,[]);
       history.get(job_id).push(event);
     }
     return items.map(j=>{
     const g=games.get(j.game_id);
     const decision=JSON.parse(j.decision_json), manual=j.delivery_mode==='manual', artifact=JSON.parse(j.artifact_json);
-    const approved=JSON.parse(j.skipped_json), diagnosis=reportIssues(j);
-    return {historical:j.status==='success'&&heads.get(j.game_id)!==j.delivery_sha256,id:j.id,gameId:j.game_id,externalId:g?.externalId||j.game_id.slice(4),nameEn:g?.nameEn||'',nameZh:g?.name||'',brand:g?.brand||'',
+    const approved=JSON.parse(j.skipped_json), diagnosis=compact ? {} : reportIssues(j);
+    const historical=j.status==='success'&&heads.get(j.game_id)!==j.delivery_sha256;
+    const checks=storedChecks(j), deliveryMode=artifact?.scope || j.delivery_mode;
+    const eligibility=publicationEligibility({status:j.status,deliveryMode,checks,historical,hasDigest:/^[0-9a-f]{64}$/.test(j.delivery_sha256)});
+    return {historical,id:j.id,gameId:j.game_id,externalId:g?.externalId||j.game_id.slice(4),nameEn:g?.nameEn||'',nameZh:g?.name||'',brand:g?.brand||'',
       status:decision?'awaiting_decision':j.status==='failed'&&j.failure_kind==='ended'?'ended':j.status,
       decision,skipped:artifact?approved.filter(d=>artifact.applied.includes(d.id)):approved,components:artifact?.components||null,
-      events:history.get(j.id)||[],interactive:!!j.interactive,deliveryMode:artifact?.scope || j.delivery_mode,issues:artifact?.issues || diagnosis.issues || [],
-      canPublish:j.status==='success'&&!manual&&storedChecks(j).source_wallet!=='failed',
-      checks:storedChecks(j),stage:j.verification_stage,automatic:!!j.automatic,failureKind:decision?.kind || j.failure_kind || diagnosis.kind || null,progress:j.progress,message:j.message,output:j.output,createdAt:j.created_at,finishedAt:j.finished_at,
+      events:history.get(j.id)||[],interactive:!!j.interactive,deliveryMode,issues:artifact?.issues || diagnosis.issues || [],
+      canPublish:eligibility.allowed, publicationBlockers:eligibility.blockers, revision:j.revision, deliverySha256:j.delivery_sha256,
+      checks,stage:j.verification_stage,automatic:!!j.automatic,failureKind:decision?.kind || j.failure_kind || diagnosis.kind || null,progress:j.progress,message:j.message,output:j.output,createdAt:j.created_at,finishedAt:j.finished_at,
       canRetry:canRetry(j,latest.get(j.game_id),data.get(j.game_id)),
       canReconvert:j.status==='success'&&!manual&&latest.get(j.game_id)?.id===j.id&&data.has(j.game_id),
       manifestUrl:j.status==='success'&&!manual?'/api/conversion/jobs/'+j.id+'/manifest':null,
@@ -169,7 +172,7 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
     if (!ready.has(id)) throw problem(409,notReady);
     return ready.get(id);
   }
-  let cachedReady=new Map();
+  let cachedReady=new Map(), cachedSourceIds=null, cachedOverviewGames=[];
   function latestJobs(jobs){
     const latest=new Map();
     for(const job of jobs)if(!latest.has(job.game_id))latest.set(job.game_id,job);
@@ -180,6 +183,7 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
     return {jobs:jobList(jobs,cachedReady,latestJobs(jobs)),running:!!executing||jobs.some(j=>j.status==='running')};
   }
   function view(data){
+    cachedSourceIds=new Set(data.keys());
     data=readySources(data);
     cachedReady=data;
     const jobs=rows(), latest=latestJobs(jobs), blocked=new Set();
@@ -196,6 +200,7 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
         canQueue:!active(latest.get(id)?.status) && !blocked.has(id+'/'+a.revision)});
     }
     available.sort((a,b)=>a.brand.localeCompare(b.brand)||a.externalId.localeCompare(b.externalId,'en',{numeric:true}));
+    cachedOverviewGames=available.map(({gameId,canQueue})=>({gameId,canQueue}));
     return {games:available,jobs:jobList(jobs,data,latest),running:!!executing||jobs.some(j=>j.status==='running')};
   }
   function outputDir(path,root=completedDir){
@@ -240,11 +245,11 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
       await runQueuedJobs();
     }finally{release();}
   }
-  async function runQueuedJobs(){
+  async function runQueuedJobs(archiveJob){
     while(!closing){
       const job=transaction(()=>{
         if(currentRun.get())return;
-        const next=db.prepare(`SELECT * FROM conversion_jobs WHERE status='queued' AND decision_json IS NULL
+        const next=archiveJob?get(archiveJob.id):db.prepare(`SELECT * FROM conversion_jobs WHERE status='queued' AND decision_json IS NULL
           AND (automatic=1 OR resume_requested=1 OR ?) AND (interactive=0 OR NOT EXISTS(
             SELECT 1 FROM conversion_jobs p WHERE p.status='queued' AND p.decision_json IS NOT NULL))
           ORDER BY resume_requested DESC,id LIMIT 1`).get(Number(manualDrain));
@@ -281,8 +286,11 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
         return JSON.stringify(checks);
       }
       try{
-        const data=await inputs(true);
-        const a=requireSource(job.game_id,data,readySources(data));
+        let a=archiveJob?.source;
+        if(!a){
+          const data=await inputs(true);
+          a=requireSource(job.game_id,data,readySources(data));
+        }
         if(a.revision!==job.revision)throw Object.assign(Error('入队后抓取归档已经更新，请将最新记录重新加入队列。'),{code:'revision_changed',verification_stage:'preflight',checks:{archive:'failed'}});
         if(closing || controller.signal.aborted)throw Error('自动验算等待工作台恢复。');
         const convert=runner||(await import('./converter/index.mjs')).convertGame;
@@ -331,13 +339,13 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
           db.prepare('UPDATE conversion_jobs SET delivery_sha256=?,delivery_mode=?,artifact_json=? WHERE id=?').run(deliveryHash,manual?'manual':'verified',
             JSON.stringify({components,applied:applied.map(d=>d.id),...(limited?{scope:'base_lines',issues:out.issues}:{})}),job.id);
           record(job.id,'delivery',checks.delivery==='skipped'?'skipped':'passed',limited?'已生成本地普通局，特殊玩法见待处理清单':manual?'已生成本地人工放行产物':'成品交付清单已核对',100);
-          if(!job.automatic) {
+          if(!job.automatic && !archiveJob) {
             const scope=db.prepare("SELECT coalesce(family,batch_id) AS scope FROM queue_items WHERE game_id=? AND phase<>'removed' ORDER BY sequence DESC LIMIT 1").get(job.game_id)?.scope || 'manual';
             // 人工发起的实际验算也可佐证这份已归档任务。仍在收集的下一份任务独立判断。
             if(!db.prepare("SELECT 1 FROM queue_items WHERE game_id=? AND phase NOT IN ('removed','finished') LIMIT 1").get(job.game_id))
               db.prepare('INSERT INTO capture_verifications(game_id,scope,job_id) VALUES(?,?,?) ON CONFLICT(game_id,scope) DO UPDATE SET job_id=excluded.job_id').run(job.game_id,scope,job.id);
           }
-          clearManual.run(job.game_id);
+          if(!archiveJob)clearManual.run(job.game_id);
         });
         if(!runner)reconcileMerge();
       }catch(e){
@@ -362,6 +370,7 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
         });
       }
       finally{controller=null;}
+      if(archiveJob)break;
     }
   }
   function run(manual=false){
@@ -430,6 +439,25 @@ export function createConversionQueue({db,transaction,lockFile,games,archiveRoot
   return {
     busy:()=>!!executing,
     progress,
+    // 明确指定一份已归档的输入，可在采集配额之外独立验算。沿用队列的原版验收、合并及修订检查。
+    async convertArchive(gameId,revision){
+      if(closing || !games.has(gameId) || !/^[0-9a-f]{64}$/.test(revision))throw problem(400,'归档游戏或修订无效。');
+      if(!acquire())throw problem(409,'转换工作台已有任务在运行。');
+      try{
+        if(currentRun.get())throw problem(409,'转换工作台已有运行记录，请先核对。');
+        reconcileMerge();
+        const source=(await archives.read(true)).find(a=>a.id===gameId && a.brand===games.get(gameId).brand);
+        if(!source || source.revision!==revision)throw problem(409,'指定的游戏归档已变化或不可读取。');
+        const id=Number(insertJob.run(gameId,revision,'正在逐款验算指定归档',Date.now(),0).lastInsertRowid);
+        await runQueuedJobs({id,source});
+        return get(id);
+      }finally{release();}
+    },
+    overview(){
+      const jobs=rows();
+      return {games:cachedOverviewGames, sourceIds:cachedSourceIds,
+        jobs:jobList(jobs,cachedReady,latestJobs(jobs),true)};
+    },
     async read(){recoverInterrupted();return view(await inputs(false));},
     async change(input){
       if(closing)throw problem(503,'转换控制台正在关闭。');

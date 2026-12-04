@@ -73,6 +73,28 @@
 .conversion .job-output { margin-top: 4px; color: #146247; }
 .conversion #message:not(:empty) { margin-bottom: 12px; padding: 9px 12px; border-left: 3px solid #38816a; background: #e6f3ec; font-size: 14px; }
 .conversion #message[data-error=true]:not(:empty) { border-color: #ae5139; background: #fff0e9; color: #802d1d; }
+.conversion .overview-nav { display: flex; flex-wrap: wrap; margin: 0 -5px 13px; }
+.conversion .overview-nav button { margin: 0 5px 5px; }
+.conversion .overview-nav button[aria-pressed="true"] { background: #145d4a; color: #fff; }
+.conversion .overview-filters { display: grid; grid-template-columns: minmax(180px,1fr) minmax(180px,1fr); grid-gap: 10px; margin: 13px 0; }
+.conversion .overview-filters label { display: grid; grid-gap: 5px; color: var(--muted); font-size: 13px; }
+.conversion .overview-filters input, .conversion .overview-filters select { min-width: 0; height: 38px; font-size: 14px; }
+.conversion #overview-info { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.conversion #overview-games td { vertical-align: top; }
+.conversion #overview-games td:first-child a, .conversion #overview-games td:first-child small { display: block; }
+.conversion #overview-games td:first-child small { color: var(--muted); font-size: 12px; }
+.conversion #overview-games td:nth-child(2) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.conversion #overview-games td:nth-child(3) { white-space: nowrap; font-weight: 600; }
+.conversion #overview-games td:nth-child(4) { color: var(--muted); min-width: 250px; }
+.conversion .overview-evidence, .conversion #release-selection:not(:empty) { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; overflow-wrap: break-word; }
+.conversion .overview-evidence h3, .conversion #release-selection h3 { margin-top: 12px; font-size: 15px; }
+.conversion .overview-evidence p, .conversion #release-selection p { margin: 5px 0; }
+.conversion .overview-links a { display: inline-block; margin-right: 12px; }
+.conversion #running-summary { margin-bottom: 6px; }
+@media (max-width: 560px) {
+  .conversion .overview-filters { grid-template-columns: minmax(0,1fr); }
+  .conversion #overview-games td:nth-child(4) { min-width: 170px; }
+}
 @media (max-width: 880px) { .conversion .panels { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 560px) {
   .conversion .bar-content { min-height: 52px; padding: 0 12px; }

@@ -65,7 +65,7 @@ def read_lines(directory,manifest,refs,shape):
     content=json.dumps(panels)
     require('WinFromLeftmost' in content and 'HighestWinIsPaid' in content,
             '已取得线图，计奖方向或同线多奖取舍仍需适配。')
-    lines=_paylines(directory,manifest,width,height,count,sources=refs,labels=tags[0] if numbered else None)
+    lines=_paylines(directory,manifest,width,height,count,sources=refs,labels=tags[0])
     symbols=[]
     for part in panels:
         if part.get('id') not in ('symbol_payout_table','symbol_payout'):

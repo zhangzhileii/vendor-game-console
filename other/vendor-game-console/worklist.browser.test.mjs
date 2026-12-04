@@ -57,7 +57,7 @@ test('Chromium 验证厂牌目录、逐游戏状态、十窗队列、封面与�
     },
     async close() {},
   };
-  const server = createConsole({catalog, tes, logos:createGameLogos(logoDir),
+  const server = createConsole({requireDeviceAccount:false,catalog, tes, logos:createGameLogos(logoDir),
     captureWorker:{request:async ()=>{throw Error('本测试应调用浏览器里的隔离录制绑定。');},close:async ()=>{}},
     readCaptureGames:async () => [
     {game_id:'tes-108', file_count:9, session_count:2, available:true, downloadable:true, windows:[], errors:[]},
@@ -125,7 +125,7 @@ test('PG 未识别 Spin 时，仅同窗当前文档的成功 GameInfo 与已加�
 test('五个游戏窗和 iframe 统一沿用首窗高度，按游戏比例调宽并兼容刷新和旧会话', {timeout:45000}, async t=>{
   const python=browserPython(t);
   if (!python) return;
-  const server=createConsole({catalog:[],tes:{ready:false},readCaptureGames:async()=>[],
+  const server=createConsole({requireDeviceAccount:false,catalog:[],tes:{ready:false},readCaptureGames:async()=>[],
     captureWorker:{request:async()=>{throw Error('窗格尺寸测试只使用本机自检。');},close:async()=>{}}});
   const listening=once(server,'listening');
   server.listen(0,'127.0.0.1');
